@@ -3,14 +3,14 @@ services:
     name: pollos-tavos
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
-    startCommand: npm start
-    healthCheckPath: /api/menu-data
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npx tsx server.ts
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: 22.22.0
+        value: "22"
       - key: GOOGLE_SHEET_ID
         sync: false
       - key: ADMIN_EMAIL

@@ -22,6 +22,11 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
+  // Instant health check for Render / deployment probes
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+
   // Public customer endpoint: NEVER exposes spreadsheetId or spreadsheetUrl
   app.get('/api/menu-data', async (req, res) => {
     const forceRefresh = req.query.refresh === '1';

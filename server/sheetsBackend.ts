@@ -161,6 +161,7 @@ async function fetchPublicGoogleSheetTab(
 
   const res = await fetch(url, {
     headers: { Accept: 'application/json, text/plain' },
+    signal: AbortSignal.timeout(5000),
   });
 
   if (!res.ok) return null;
