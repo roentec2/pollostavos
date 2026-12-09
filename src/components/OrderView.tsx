@@ -809,6 +809,15 @@ export function OrderView({
                 </div>
               </div>
             )}
+
+            <div className="bg-surface-container-lowest/90 p-2.5 rounded-lg border border-outline-variant/30 flex items-start gap-2">
+              <CreditCard className="w-4 h-4 text-roast-amber flex-shrink-0 mt-0.5" />
+              <p className="text-[11px] text-on-surface-variant leading-snug">
+                <strong className="text-charcoal-black">Nota:</strong> También contamos con{' '}
+                <strong className="text-charcoal-black">pago con tarjeta en sucursal</strong>{' '}
+                (crédito y débito) al recoger tu pedido.
+              </p>
+            </div>
           </div>
 
           {/* Transparent Bill Summary */}

@@ -402,6 +402,13 @@ export function InicioView({
               </span>
             </div>
           </div>
+
+          <p className="mt-3 text-center text-xs text-on-surface-variant font-medium flex items-center justify-center gap-1.5">
+            <CreditCard className="w-3.5 h-3.5 text-roast-amber flex-shrink-0" />
+            <span>
+              Nota: También contamos con <strong className="text-charcoal-black">pago con tarjeta en sucursal</strong> (crédito y débito).
+            </span>
+          </p>
         </div>
       </section>
     </div>
