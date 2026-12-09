@@ -1,0 +1,234 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Primitives ----
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        || request.auth.token.email == 'rrrayas@gmail.com'
+      );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'addedByUid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'addedByUid', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 5
+        && data.email.size() <= 200
+        && data.role == 'admin'
+        && isValidId(data.addedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSheetAdminConfig(data) {
+      return data.keys().hasAll([
+          'spreadsheetId',
+          'spreadsheetUrl',
+          'adminEmail',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetUrl',
+          'adminEmail',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.spreadsheetId is string
+        && data.spreadsheetId.size() >= 20
+        && data.spreadsheetId.size() <= 120
+        && data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.spreadsheetUrl is string
+        && data.spreadsheetUrl.size() >= 35
+        && data.spreadsheetUrl.size() <= 300
+        && data.spreadsheetUrl.matches('^https://docs\\.google\\.com/spreadsheets/.*')
+        && data.adminEmail is string
+        && data.adminEmail.size() >= 5
+        && data.adminEmail.size() <= 200
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isBoundedMapList(val, maxLen) {
+      return val is list
+        && val.size() <= maxLen
+        && (val.size() == 0 || val[0] is map);
+    }
+
+    function isValidPublicCatalog(data) {
+      return data.keys().hasAll([
+          'storeInfo',
+          'promoItems',
+          'polloVariants',
+          'carneVariants',
+          'paqueteItems',
+          'salchichaVariants',
+          'salchichaPrepVariants',
+          'complementoCards',
+          'extraSideRows',
+          'menuHeroImages',
+          'source',
+          'lastSyncedAt',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'storeInfo',
+          'promoItems',
+          'polloVariants',
+          'carneVariants',
+          'paqueteItems',
+          'salchichaVariants',
+          'salchichaPrepVariants',
+          'complementoCards',
+          'extraSideRows',
+          'menuHeroImages',
+          'source',
+          'lastSyncedAt',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.storeInfo is map
+        && !('spreadsheetId' in data.storeInfo)
+        && !('spreadsheetUrl' in data.storeInfo)
+        && isBoundedMapList(data.promoItems, 50)
+        && isBoundedMapList(data.polloVariants, 50)
+        && isBoundedMapList(data.carneVariants, 50)
+        && isBoundedMapList(data.paqueteItems, 50)
+        && isBoundedMapList(data.salchichaVariants, 50)
+        && isBoundedMapList(data.salchichaPrepVariants, 50)
+        && isBoundedMapList(data.complementoCards, 50)
+        && isBoundedMapList(data.extraSideRows, 50)
+        && data.menuHeroImages is map
+        && data.source in ['default', 'sheets']
+        && data.lastSyncedAt is string
+        && data.lastSyncedAt.size() >= 10
+        && data.lastSyncedAt.size() <= 64
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Startup Connection Check ----
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Authorized Admin Registry ----
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(adminId)
+        && isValidAdminUser(incoming())
+        && isAdmin()
+        && incoming().uid == adminId
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminId)
+        && isAdmin()
+        && adminId != request.auth.uid;
+    }
+
+    // ---- Private Google Sheets Configuration (Admin-Only) ----
+    match /adminConfig/{configId} {
+      allow get: if isValidId(configId) && isAdmin();
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && isValidSheetAdminConfig(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && isValidSheetAdminConfig(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetId',
+          'spreadsheetUrl',
+          'adminEmail',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // ---- Public Sanitized Catalog Snapshot ----
+    match /publicCatalog/{catalogId} {
+      allow get: if isValidId(catalogId);
+      allow list: if false;
+      allow create: if isValidId(catalogId)
+        && isValidPublicCatalog(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(catalogId)
+        && isValidPublicCatalog(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeInfo',
+          'promoItems',
+          'polloVariants',
+          'carneVariants',
+          'paqueteItems',
+          'salchichaVariants',
+          'salchichaPrepVariants',
+          'complementoCards',
+          'extraSideRows',
+          'menuHeroImages',
+          'source',
+          'lastSyncedAt',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(catalogId) && isAdmin();
+    }
+  }
+}

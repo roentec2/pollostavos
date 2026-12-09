@@ -1,0 +1,257 @@
+import {
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { DEFAULT_CATALOG_DATA } from '../data/menuData';
+import type { DynamicCatalogData } from '../types';
+import { auth, db } from './firebaseAuth';
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+const PUBLIC_CATALOG_PATH = 'publicCatalog/current';
+const ADMIN_SHEET_CONFIG_PATH = 'adminConfig/sheets';
+
+export interface PrivateSheetConfigRecord {
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  adminEmail: string;
+}
+
+export async function fetchPublicCatalogFromFirestore(): Promise<DynamicCatalogData | null> {
+  try {
+    const snap = await getDoc(doc(db, 'publicCatalog', 'current'));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Partial<DynamicCatalogData>;
+    if (!raw || !raw.storeInfo) return null;
+
+    return {
+      storeInfo: {
+        ...DEFAULT_CATALOG_DATA.storeInfo,
+        ...raw.storeInfo,
+        mascotUrl: DEFAULT_CATALOG_DATA.storeInfo.mascotUrl,
+        grillHeroUrl: DEFAULT_CATALOG_DATA.storeInfo.grillHeroUrl,
+      },
+      inicioSpecialties: DEFAULT_CATALOG_DATA.inicioSpecialties,
+      promoItems: Array.isArray(raw.promoItems)
+        ? raw.promoItems
+        : DEFAULT_CATALOG_DATA.promoItems,
+      polloVariants: Array.isArray(raw.polloVariants)
+        ? raw.polloVariants
+        : DEFAULT_CATALOG_DATA.polloVariants,
+      carneVariants: Array.isArray(raw.carneVariants)
+        ? raw.carneVariants
+        : DEFAULT_CATALOG_DATA.carneVariants,
+      paqueteItems: Array.isArray(raw.paqueteItems)
+        ? raw.paqueteItems
+        : DEFAULT_CATALOG_DATA.paqueteItems,
+      salchichaVariants: Array.isArray(raw.salchichaVariants)
+        ? raw.salchichaVariants
+        : DEFAULT_CATALOG_DATA.salchichaVariants,
+      salchichaPrepVariants: Array.isArray(raw.salchichaPrepVariants)
+        ? raw.salchichaPrepVariants
+        : DEFAULT_CATALOG_DATA.salchichaPrepVariants,
+      complementoCards: Array.isArray(raw.complementoCards)
+        ? raw.complementoCards
+        : DEFAULT_CATALOG_DATA.complementoCards,
+      extraSideRows: Array.isArray(raw.extraSideRows)
+        ? raw.extraSideRows
+        : DEFAULT_CATALOG_DATA.extraSideRows,
+      menuHeroImages: raw.menuHeroImages || DEFAULT_CATALOG_DATA.menuHeroImages,
+      source: raw.source === 'sheets' ? 'sheets' : 'default',
+      lastSyncedAt: typeof raw.lastSyncedAt === 'string' ? raw.lastSyncedAt : undefined,
+      spreadsheetId: null,
+      spreadsheetUrl: null,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, PUBLIC_CATALOG_PATH);
+  }
+}
+
+export async function fetchPrivateSheetConfigFromFirestore(): Promise<PrivateSheetConfigRecord | null> {
+  if (!auth.currentUser) return null;
+  try {
+    const snap = await getDoc(doc(db, 'adminConfig', 'sheets'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<PrivateSheetConfigRecord>;
+    if (!data.spreadsheetId || !data.spreadsheetUrl) return null;
+    return {
+      spreadsheetId: data.spreadsheetId,
+      spreadsheetUrl: data.spreadsheetUrl,
+      adminEmail: data.adminEmail || auth.currentUser.email || '',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, ADMIN_SHEET_CONFIG_PATH);
+  }
+}
+
+export async function saveSheetConfigToFirestore(
+  spreadsheetId: string,
+  spreadsheetUrl: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Debes iniciar sesión con Google para guardar en Firestore.');
+  }
+
+  const cleanId = spreadsheetId.trim().slice(0, 120);
+  const cleanUrl = spreadsheetUrl.startsWith('https://docs.google.com/spreadsheets/')
+    ? spreadsheetUrl.trim().slice(0, 300)
+    : `https://docs.google.com/spreadsheets/d/${cleanId}/edit`;
+
+  const ref = doc(db, 'adminConfig', 'sheets');
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        spreadsheetId: cleanId,
+        spreadsheetUrl: cleanUrl,
+        adminEmail: user.email.slice(0, 200),
+        updatedByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        spreadsheetId: cleanId,
+        spreadsheetUrl: cleanUrl,
+        adminEmail: user.email.slice(0, 200),
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ADMIN_SHEET_CONFIG_PATH);
+  }
+}
+
+export async function savePublicCatalogToFirestore(
+  catalog: DynamicCatalogData
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Debes iniciar sesión con Google para publicar en Firestore.');
+  }
+
+  const sanitizedStoreInfo = stripUndefined({ ...catalog.storeInfo }) as Record<string, unknown>;
+  delete sanitizedStoreInfo.spreadsheetId;
+  delete sanitizedStoreInfo.spreadsheetUrl;
+
+  const payload = {
+    storeInfo: sanitizedStoreInfo,
+    promoItems: stripUndefined(catalog.promoItems.slice(0, 50)),
+    polloVariants: stripUndefined(catalog.polloVariants.slice(0, 50)),
+    carneVariants: stripUndefined(catalog.carneVariants.slice(0, 50)),
+    paqueteItems: stripUndefined(catalog.paqueteItems.slice(0, 50)),
+    salchichaVariants: stripUndefined(catalog.salchichaVariants.slice(0, 50)),
+    salchichaPrepVariants: stripUndefined(catalog.salchichaPrepVariants.slice(0, 50)),
+    complementoCards: stripUndefined(catalog.complementoCards.slice(0, 50)),
+    extraSideRows: stripUndefined(catalog.extraSideRows.slice(0, 50)),
+    menuHeroImages: stripUndefined(catalog.menuHeroImages),
+    source: catalog.source === 'sheets' ? 'sheets' : 'default',
+    lastSyncedAt: (catalog.lastSyncedAt || new Date().toISOString()).slice(0, 64),
+    updatedByUid: user.uid,
+  };
+
+  const ref = doc(db, 'publicCatalog', 'current');
+  try {
+    const existing = await getDoc(ref);
+    if (!existing.exists()) {
+      await setDoc(ref, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, PUBLIC_CATALOG_PATH);
+  }
+}
+
+export async function deleteSheetConfigFromFirestore(): Promise<void> {
+  if (!auth.currentUser) return;
+  try {
+    await deleteDoc(doc(db, 'adminConfig', 'sheets'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, ADMIN_SHEET_CONFIG_PATH);
+  }
+  try {
+    await deleteDoc(doc(db, 'publicCatalog', 'current'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, PUBLIC_CATALOG_PATH);
+  }
+}

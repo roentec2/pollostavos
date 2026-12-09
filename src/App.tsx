@@ -9,6 +9,7 @@ import { OrderView } from './components/OrderView';
 import { Toast } from './components/Toast';
 import { DEFAULT_CATALOG_DATA, INITIAL_CART_ITEMS } from './data/menuData';
 import { initAuth } from './lib/firebaseAuth';
+import { fetchPublicCatalogFromFirestore } from './lib/firestoreStore';
 import { getStoreOpenStatus } from './lib/storeSchedule';
 import { CartItem, DynamicCatalogData, TabId } from './types';
 
@@ -49,16 +50,35 @@ export default function App() {
   });
   const toastTimerRef = useRef<number | null>(null);
 
+  const firestoreCheckedRef = useRef(false);
+
   const fetchLiveCatalog = useCallback(async (force = false) => {
     try {
       const res = await fetch(`/api/menu-data${force ? '?refresh=1' : ''}`);
-      if (!res.ok) return;
-      const data = (await res.json()) as DynamicCatalogData;
-      if (data && data.storeInfo) {
-        setCatalog(data);
+      if (res.ok) {
+        const data = (await res.json()) as DynamicCatalogData;
+        if (data && data.storeInfo) {
+          if (data.source === 'sheets') {
+            setCatalog(data);
+            return;
+          }
+          setCatalog(data);
+        }
       }
     } catch {
       // Keep current catalog if offline
+    }
+
+    if (force || !firestoreCheckedRef.current) {
+      firestoreCheckedRef.current = true;
+      try {
+        const fsCatalog = await fetchPublicCatalogFromFirestore();
+        if (fsCatalog && fsCatalog.source === 'sheets') {
+          setCatalog(fsCatalog);
+        }
+      } catch {
+        // Ignore if Firestore publicCatalog is not seeded yet
+      }
     }
   }, []);
 

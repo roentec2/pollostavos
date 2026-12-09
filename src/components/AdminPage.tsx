@@ -26,6 +26,12 @@ import {
   googleSignIn,
   logout,
 } from '../lib/firebaseAuth';
+import {
+  deleteSheetConfigFromFirestore,
+  fetchPrivateSheetConfigFromFirestore,
+  savePublicCatalogToFirestore,
+  saveSheetConfigToFirestore,
+} from '../lib/firestoreStore';
 import { DynamicCatalogData } from '../types';
 
 interface AdminPageProps {
@@ -101,12 +107,50 @@ export function AdminPage({
         setAdminVerified(true);
         setNeedsClaim(false);
         setAdminEmail(data.adminEmail || user?.email || null);
-        setPrivateSheetId(data.spreadsheetId ?? null);
-        setPrivateSheetUrl(data.spreadsheetUrl ?? null);
         setEnvSheetConfigured(Boolean(data.envSheetConfigured));
         setEnvAdminConfigured(Boolean(data.envAdminConfigured));
-        if (data.spreadsheetUrl) setSheetInput(data.spreadsheetUrl);
-        if (data.catalog) onCatalogUpdated(data.catalog);
+
+        if (data.spreadsheetId && data.spreadsheetUrl) {
+          setPrivateSheetId(data.spreadsheetId);
+          setPrivateSheetUrl(data.spreadsheetUrl);
+          setSheetInput(data.spreadsheetUrl);
+          if (data.catalog) onCatalogUpdated(data.catalog);
+        } else {
+          // Restore saved sheet link from Firestore if server restarted
+          try {
+            const fsConfig = await fetchPrivateSheetConfigFromFirestore();
+            if (fsConfig?.spreadsheetId) {
+              setPrivateSheetId(fsConfig.spreadsheetId);
+              setPrivateSheetUrl(fsConfig.spreadsheetUrl);
+              setSheetInput(fsConfig.spreadsheetUrl);
+              const restoreRes = await fetch('/api/sheet-config', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({
+                  spreadsheetId: fsConfig.spreadsheetId,
+                  spreadsheetUrl: fsConfig.spreadsheetUrl,
+                }),
+              });
+              if (restoreRes.ok) {
+                const restored = (await restoreRes.json()) as {
+                  catalog?: DynamicCatalogData;
+                };
+                if (restored.catalog) onCatalogUpdated(restored.catalog);
+              }
+            } else {
+              setPrivateSheetId(null);
+              setPrivateSheetUrl(null);
+              if (data.catalog) onCatalogUpdated(data.catalog);
+            }
+          } catch {
+            setPrivateSheetId(null);
+            setPrivateSheetUrl(null);
+            if (data.catalog) onCatalogUpdated(data.catalog);
+          }
+        }
       } else {
         setAdminVerified(false);
         setNeedsClaim(Boolean(data.needsClaim));
@@ -248,10 +292,16 @@ export function AdminPage({
       setPrivateSheetUrl(payload.spreadsheetUrl);
       setSheetInput(payload.spreadsheetUrl);
       onCatalogUpdated(payload.catalog);
+      try {
+        await saveSheetConfigToFirestore(payload.spreadsheetId, payload.spreadsheetUrl);
+        await savePublicCatalogToFirestore(payload.catalog);
+      } catch {
+        // Non-fatal if user is server-only admin without Firestore rule entry
+      }
       setStatusMessage(
         result.isPublicReadable
-          ? '¡Hoja privada creada! Ya puedes abrirla y editarla desde cualquier dispositivo.'
-          : '¡Hoja creada! Si la usas en Vercel, compártela como "Cualquier persona con el enlace: Lector" para sincronización automática.'
+          ? '¡Hoja privada creada y respaldada en Firebase! Ya puedes abrirla y editarla desde cualquier dispositivo.'
+          : '¡Hoja creada! Compártela como "Cualquier persona con el enlace: Lector" para sincronización automática.'
       );
     } catch (err) {
       setErrorMessage(
@@ -306,7 +356,17 @@ export function AdminPage({
 
       if (payload.spreadsheetId) setPrivateSheetId(payload.spreadsheetId);
       if (payload.spreadsheetUrl) setPrivateSheetUrl(payload.spreadsheetUrl);
-      if (payload.catalog) onCatalogUpdated(payload.catalog);
+      if (payload.catalog) {
+        onCatalogUpdated(payload.catalog);
+        try {
+          if (payload.spreadsheetId && payload.spreadsheetUrl) {
+            await saveSheetConfigToFirestore(payload.spreadsheetId, payload.spreadsheetUrl);
+          }
+          await savePublicCatalogToFirestore(payload.catalog);
+        } catch {
+          // Non-fatal if server-only admin
+        }
+      }
       setStatusMessage('Menú y horario actualizados para tus clientes.');
     } catch (err) {
       setErrorMessage(
@@ -335,6 +395,11 @@ export function AdminPage({
       };
       if (!res.ok) throw new Error(data.error || 'No se pudo desvincular.');
       if (data.catalog) onCatalogUpdated(data.catalog);
+      try {
+        await deleteSheetConfigFromFirestore();
+      } catch {
+        // Non-fatal
+      }
       setPrivateSheetId(null);
       setPrivateSheetUrl(null);
       setSheetInput('');
@@ -642,11 +707,11 @@ export function AdminPage({
                 </div>
               )}
 
-              {/* Vercel Deployment Setup Guide */}
+              {/* Render / Vercel Deployment Setup Guide */}
               <div className="rounded-xl bg-surface-container-low border border-outline-variant/30 p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-charcoal-black text-sm">
-                    Variables para publicar en Vercel (GitHub → Vercel)
+                    Variables para publicar en Render o Vercel (GitHub)
                   </span>
                   <span className="text-[11px] font-bold text-secondary">
                     {envSheetConfigured && envAdminConfigured
@@ -655,7 +720,7 @@ export function AdminPage({
                   </span>
                 </div>
                 <p className="text-on-surface-variant leading-relaxed">
-                  En tu proyecto de Vercel (<strong>Settings → Environment Variables</strong>), agrega estas variables de solo servidor para que tu enlace quede oculto y tus cambios se mantengan siempre activos:
+                  En tu proyecto de Render o Vercel (<strong>Environment Variables</strong>), agrega estas variables de solo servidor para que tu enlace quede oculto y tus cambios se mantengan siempre activos:
                 </p>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between bg-surface-container-lowest px-3 py-2 rounded-lg border border-outline-variant/25 gap-2">
@@ -709,7 +774,7 @@ export function AdminPage({
                   </div>
                 </div>
                 <p className="text-[11px] text-on-surface-variant">
-                  Nota: Cuando publiques en Vercel, agrega tu dominio <code>tu-proyecto.vercel.app</code> en Firebase Console → Authentication → Settings → Authorized domains para poder iniciar sesión desde cualquier dispositivo.
+                  Nota: Al publicar en Render o Vercel, agrega tu dominio (ej. <code>tu-app.onrender.com</code>) en Firebase Console → Authentication → Settings → Authorized domains para poder iniciar sesión desde cualquier dispositivo.
                 </p>
               </div>
             </>

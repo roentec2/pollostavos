@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator account permitted to manage the Pollos Tavos Google Sheet link and public catalog.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "description": "Verified Google email address of the administrator."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Role granted to the account."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the administrator who authorized this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "role", "addedByUid", "createdAt"]
+    },
+    "SheetAdminConfig": {
+      "title": "SheetAdminConfig",
+      "description": "Private Google Sheets integration settings hidden from customers and restricted solely to verified admins.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Google Spreadsheet document ID."
+        },
+        "spreadsheetUrl": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 35,
+          "maxLength": 300,
+          "pattern": "^https://docs\\.google\\.com/spreadsheets/",
+          "description": "Direct Google Sheets edit URL visible only to authenticated admins."
+        },
+        "adminEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "description": "Email of the admin who last updated the sheet link."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who wrote this configuration."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "spreadsheetId",
+        "spreadsheetUrl",
+        "adminEmail",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicCatalog": {
+      "title": "PublicCatalog",
+      "description": "Sanitized public menu, promotions, packages, sides, and schedule for Pollos Tavos without private spreadsheet links.",
+      "type": "object",
+      "properties": {
+        "storeInfo": {
+          "type": "object",
+          "description": "Public store metadata, hours, phone, address, and bank transfer details."
+        },
+        "promoItems": {
+          "type": "array",
+          "description": "Active promotional menu items."
+        },
+        "polloVariants": {
+          "type": "array",
+          "description": "Roasted chicken portion options."
+        },
+        "carneVariants": {
+          "type": "array",
+          "description": "Carne asada portion options."
+        },
+        "paqueteItems": {
+          "type": "array",
+          "description": "Combo packages."
+        },
+        "salchichaVariants": {
+          "type": "array",
+          "description": "Grilled sausage options."
+        },
+        "salchichaPrepVariants": {
+          "type": "array",
+          "description": "Prepared sausage options."
+        },
+        "complementoCards": {
+          "type": "array",
+          "description": "Side cards such as totopos and beverages."
+        },
+        "extraSideRows": {
+          "type": "array",
+          "description": "Individual side add-ons."
+        },
+        "menuHeroImages": {
+          "type": "object",
+          "description": "Section hero image URLs."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["default", "sheets"],
+          "description": "Origin of the catalog snapshot."
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64,
+          "description": "ISO timestamp of the latest Google Sheets sync."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who published this catalog."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial catalog creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest catalog update."
+        }
+      },
+      "required": [
+        "storeInfo",
+        "promoItems",
+        "polloVariants",
+        "carneVariants",
+        "paqueteItems",
+        "salchichaVariants",
+        "salchichaPrepVariants",
+        "complementoCards",
+        "extraSideRows",
+        "menuHeroImages",
+        "source",
+        "lastSyncedAt",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized admin accounts keyed by Firebase Auth UID."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SheetAdminConfig" },
+      "description": "Private Google Sheets configuration restricted strictly to admins."
+    },
+    "/publicCatalog/{catalogId}": {
+      "schema": { "$ref": "#/entities/PublicCatalog" },
+      "description": "Publicly readable sanitized catalog snapshot updated exclusively by admins."
+    }
+  }
+}
