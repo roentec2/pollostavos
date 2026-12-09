@@ -143,12 +143,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleExitAdmin = () => {
+  const handleExitAdmin = useCallback(() => {
     window.history.pushState({}, '', '/');
     setIsAdminRoute(false);
     setActiveTab('inicio');
     fetchLiveCatalog(true);
-  };
+  }, [fetchLiveCatalog]);
+
+  const handleAuthChange = useCallback((user: User | null, tokenReady: boolean) => {
+    setAuthUser(user);
+    setHasToken(tokenReady);
+  }, []);
 
   const showToast = (message: string) => {
     setToastState({ visible: true, message });
@@ -209,12 +214,9 @@ export default function App() {
           <AdminPage
             user={authUser}
             hasToken={hasToken}
-            onAuthChange={(user, tokenReady) => {
-              setAuthUser(user);
-              setHasToken(tokenReady);
-            }}
+            onAuthChange={handleAuthChange}
             catalog={catalog}
-            onCatalogUpdated={(next) => setCatalog(next)}
+            onCatalogUpdated={setCatalog}
             onExitAdmin={handleExitAdmin}
           />
         ) : (

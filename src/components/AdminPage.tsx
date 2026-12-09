@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -84,6 +84,9 @@ export function AdminPage({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation>(null);
   const [copiedKey, setCopiedKey] = useState<'sheet' | 'email' | null>(null);
+  const onCatalogUpdatedRef = useRef(onCatalogUpdated);
+  onCatalogUpdatedRef.current = onCatalogUpdated;
+  const lastVerifiedUidRef = useRef<string | null>(null);
 
   const verifyAdminSession = useCallback(async () => {
     const idToken = await getFirebaseIdToken();
@@ -114,7 +117,7 @@ export function AdminPage({
           setPrivateSheetId(data.spreadsheetId);
           setPrivateSheetUrl(data.spreadsheetUrl);
           setSheetInput(data.spreadsheetUrl);
-          if (data.catalog) onCatalogUpdated(data.catalog);
+          if (data.catalog) onCatalogUpdatedRef.current(data.catalog);
         } else {
           // Restore saved sheet link from Firestore if server restarted
           try {
@@ -138,17 +141,17 @@ export function AdminPage({
                 const restored = (await restoreRes.json()) as {
                   catalog?: DynamicCatalogData;
                 };
-                if (restored.catalog) onCatalogUpdated(restored.catalog);
+                if (restored.catalog) onCatalogUpdatedRef.current(restored.catalog);
               }
             } else {
               setPrivateSheetId(null);
               setPrivateSheetUrl(null);
-              if (data.catalog) onCatalogUpdated(data.catalog);
+              if (data.catalog) onCatalogUpdatedRef.current(data.catalog);
             }
           } catch {
             setPrivateSheetId(null);
             setPrivateSheetUrl(null);
-            if (data.catalog) onCatalogUpdated(data.catalog);
+            if (data.catalog) onCatalogUpdatedRef.current(data.catalog);
           }
         }
       } else {
@@ -166,18 +169,22 @@ export function AdminPage({
     } finally {
       setCheckingAccess(false);
     }
-  }, [onCatalogUpdated, user?.email]);
+  }, [user?.email]);
 
+  const userUid = user?.uid ?? null;
   useEffect(() => {
-    if (user) {
+    if (userUid) {
+      if (lastVerifiedUidRef.current === userUid) return;
+      lastVerifiedUidRef.current = userUid;
       verifyAdminSession();
     } else {
+      lastVerifiedUidRef.current = null;
       setAdminVerified(false);
       setNeedsClaim(false);
       setPrivateSheetId(null);
       setPrivateSheetUrl(null);
     }
-  }, [user, verifyAdminSession]);
+  }, [userUid, verifyAdminSession]);
 
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
