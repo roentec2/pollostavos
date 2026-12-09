@@ -354,12 +354,23 @@ export async function verifyFirebaseAdminToken(
     };
   }
 
-  const envAdmin = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-  const state = readState();
-  const claimedAdmin = (state.claimedAdminEmail || '').trim().toLowerCase();
+  const envAdmins = [
+    process.env.ADMIN_EMAIL || '',
+    process.env.ADMIN_EMAILS || '',
+  ]
+    .join(',')
+    .split(/[,;\s]+/)
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
 
-  if (envAdmin) {
-    if (verifiedEmail !== envAdmin) {
+  const state = readState();
+  const claimedAdmins = (state.claimedAdminEmail || '')
+    .split(/[,;\s]+/)
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (envAdmins.length > 0) {
+    if (!envAdmins.includes(verifiedEmail)) {
       return {
         ok: false,
         status: 403,
@@ -369,8 +380,8 @@ export async function verifyFirebaseAdminToken(
     return { ok: true, status: 200, email: verifiedEmail };
   }
 
-  if (claimedAdmin) {
-    if (verifiedEmail !== claimedAdmin) {
+  if (claimedAdmins.length > 0) {
+    if (!claimedAdmins.includes(verifiedEmail)) {
       return {
         ok: false,
         status: 403,

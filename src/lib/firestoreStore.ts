@@ -255,3 +255,35 @@ export async function deleteSheetConfigFromFirestore(): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, PUBLIC_CATALOG_PATH);
   }
 }
+
+export async function grantAdminAccessInFirestore(
+  targetUid: string,
+  targetEmail: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Debes iniciar sesión como administrador.');
+  }
+
+  const cleanUid = targetUid.trim();
+  const cleanEmail = targetEmail.trim().toLowerCase();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+    throw new Error('UID de usuario inválido.');
+  }
+  if (cleanEmail.length < 5 || cleanEmail.length > 200 || !cleanEmail.includes('@')) {
+    throw new Error('Correo electrónico inválido.');
+  }
+
+  const path = `admins/${cleanUid}`;
+  try {
+    await setDoc(doc(db, 'admins', cleanUid), {
+      uid: cleanUid,
+      email: cleanEmail,
+      role: 'admin',
+      addedByUid: user.uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}

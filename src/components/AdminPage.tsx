@@ -727,7 +727,7 @@ export function AdminPage({
                   </span>
                 </div>
                 <p className="text-on-surface-variant leading-relaxed">
-                  En tu proyecto de Render o Vercel (<strong>Environment Variables</strong>), agrega estas variables de solo servidor para que tu enlace quede oculto y tus cambios se mantengan siempre activos:
+                  En tu proyecto de Render o Vercel (<strong>Environment Variables</strong>), agrega estas variables de solo servidor para que tu enlace quede oculto y tus cambios se mantengan siempre activos (puedes poner varios correos separados por coma en <code>ADMIN_EMAIL</code>):
                 </p>
                 <div className="space-y-2">
                   <div className="flex items-center justify-between bg-surface-container-lowest px-3 py-2 rounded-lg border border-outline-variant/25 gap-2">
@@ -736,7 +736,7 @@ export function AdminPage({
                         ADMIN_EMAIL
                       </span>
                       <span className="text-on-surface-variant ml-2 truncate">
-                        {adminEmail || 'tu-correo@gmail.com'}
+                        {adminEmail ? `${adminEmail}, otro@gmail.com` : 'correo1@gmail.com, correo2@gmail.com'}
                       </span>
                     </div>
                     {adminEmail && (
