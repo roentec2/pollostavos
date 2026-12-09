@@ -1,10 +1,16 @@
-import type { StoreInfo } from '../types';
+import type { ProductItem, StoreInfo } from '../types';
 
 export interface StoreOpenStatus {
   isOpen: boolean;
   label: string;
   detail: string;
   currentTimeLabel: string;
+}
+
+export interface PromoAvailability {
+  isActive: boolean;
+  isWednesdayOnly: boolean;
+  reason?: string;
 }
 
 const STORE_TIMEZONE = 'America/Monterrey';
@@ -79,6 +85,54 @@ function getMonterreyClock(now: Date): { totalMinutes: number; formatted: string
       formatted: `${hour}:${String(minute).padStart(2, '0')}`,
     };
   }
+}
+
+export function isWednesdayInMonterrey(now = new Date()): boolean {
+  try {
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      timeZone: STORE_TIMEZONE,
+      weekday: 'short',
+    }).format(now);
+    return weekday.toLowerCase().startsWith('wed');
+  } catch {
+    return now.getDay() === 3;
+  }
+}
+
+function normalizePromoText(value?: string): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function getPromoAvailability(
+  item: Pick<ProductItem, 'id' | 'name' | 'badge'>,
+  now = new Date()
+): PromoAvailability {
+  const idNorm = normalizePromoText(item.id);
+  const nameNorm = normalizePromoText(item.name);
+  const badgeNorm = normalizePromoText(item.badge);
+
+  const isWednesdayPromo =
+    idNorm === 'promo-pollo-y-medio' ||
+    badgeNorm.includes('miercoles') ||
+    (nameNorm.includes('pollo y medio') && !badgeNorm.includes('todos'));
+
+  if (!isWednesdayPromo) {
+    return { isActive: true, isWednesdayOnly: false };
+  }
+
+  if (isWednesdayInMonterrey(now)) {
+    return { isActive: true, isWednesdayOnly: true };
+  }
+
+  return {
+    isActive: false,
+    isWednesdayOnly: true,
+    reason: 'Solo disponible los miércoles',
+  };
 }
 
 export function getStoreOpenStatus(storeInfo: StoreInfo, now = new Date()): StoreOpenStatus {

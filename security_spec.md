@@ -6,7 +6,8 @@
 3. **No Self-Promotion:** Unprivileged signed-in users MUST NOT create or modify `/admins/{adminId}` documents to grant themselves `role: "admin"`.
 4. **Strict Keys & No Ghost Fields:** Every write on `/admins`, `/adminConfig`, and `/publicCatalog` MUST enforce both `keys().hasAll(...)` and `keys().hasOnly(...)`, plus `affectedKeys().hasOnly(...)` on updates.
 5. **Temporal & Authorship Integrity:** `createdAt` and `updatedAt` MUST equal `request.time`; `createdAt` is immutable on update; `updatedByUid` / `addedByUid` MUST match `request.auth.uid`.
-6. **Path Variable & Payload Bounds:** Document IDs MUST match `^[a-zA-Z0-9_\-]+$` with length `<= 128`. All strings enforce `.size()` bounds, all catalog lists are bounded (`<= 50`), and `list` queries are disabled (`allow list: if false`).
+6. **Path Variable & Payload Bounds:** Document IDs MUST match `^[a-zA-Z0-9_\-]+$` with length `<= 128`. All strings enforce `.size()` bounds, all catalog lists are bounded (`<= 50`), `sitePhotoManifest` `activeSlots` is bounded (`<= 40`), `sitePhotos` `imageData` is bounded (`<= 300000`) and restricted to base64 webp/jpeg/png data URIs, and `list` queries are disabled (`allow list: if false`).
+7. **Admin-Only Photo Mutations:** Only verified admins (`isAdmin()`) may create, update, or delete `/sitePhotos/{slotId}` and `/sitePhotoManifest/{manifestId}` documents; public `get` is allowed without exposing admin PII beyond `updatedByUid` (no email).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated read of `/adminConfig/sheets`** -> `PERMISSION_DENIED` (Customer attempts to steal Google Sheet URL).
@@ -19,5 +20,5 @@
 8. **Backdated or forged server timestamp (`updatedAt: "2020-01-01T00:00:00Z"` or `updatedAt !== request.time`)** -> `PERMISSION_DENIED` (Temporal integrity).
 9. **Immutable `createdAt` mutation during `/adminConfig/sheets` update** -> `PERMISSION_DENIED` (Immortal field rule).
 10. **Path ID poisoning (`/publicCatalog/bad$id..with..dots` or >128 chars)** -> `PERMISSION_DENIED` (Path variable hardening).
-11. **Value poisoning (`spreadsheetUrl: "http://evil.com"` instead of `https://docs.google.com/spreadsheets/...`)** -> `PERMISSION_DENIED` (Regex/type guard).
-12. **Collection-wide scraping (`getDocs(collection(db, 'adminConfig'))` or `publicCatalog`)** -> `PERMISSION_DENIED` (`allow list: if false`).
+11. **Value poisoning (`spreadsheetUrl: "http://evil.com"` or `/sitePhotos/hero_grill` with `imageData: "javascript:alert(1)"`)** -> `PERMISSION_DENIED` (Regex/type guard).
+12. **Collection-wide scraping (`getDocs(collection(db, 'adminConfig'))`, `publicCatalog`, or `sitePhotos`)** -> `PERMISSION_DENIED` (`allow list: if false`).

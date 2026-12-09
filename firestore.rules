@@ -95,6 +95,12 @@ service cloud.firestore {
         && (val.size() == 0 || val[0] is map);
     }
 
+    function isBoundedStringList(val, maxLen) {
+      return val is list
+        && val.size() <= maxLen
+        && (val.size() == 0 || val[0] is string);
+    }
+
     function isValidPublicCatalog(data) {
       return data.keys().hasAll([
           'storeInfo',
@@ -146,6 +152,60 @@ service cloud.firestore {
         && data.lastSyncedAt is string
         && data.lastSyncedAt.size() >= 10
         && data.lastSyncedAt.size() <= 64
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSitePhoto(data) {
+      return data.keys().hasAll([
+          'slotKey',
+          'section',
+          'label',
+          'imageData',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slotKey',
+          'section',
+          'label',
+          'imageData',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.slotKey)
+        && data.section in ['inicio', 'promociones', 'menu', 'paquetes', 'complementos']
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 120
+        && data.imageData is string
+        && data.imageData.size() >= 20
+        && data.imageData.size() <= 300000
+        && data.imageData.matches('^data:image/(webp|jpeg|png);base64,.*')
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSitePhotoManifest(data) {
+      return data.keys().hasAll([
+          'activeSlots',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'activeSlots',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isBoundedStringList(data.activeSlots, 40)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
         && data.createdAt is timestamp
@@ -229,6 +289,56 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(catalogId) && isAdmin();
+    }
+
+    // ---- Public Admin-Uploaded Photos ----
+    match /sitePhotos/{slotId} {
+      allow get: if isValidId(slotId);
+      allow list: if false;
+      allow create: if isValidId(slotId)
+        && isValidSitePhoto(incoming())
+        && isAdmin()
+        && incoming().slotKey == slotId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(slotId)
+        && isValidSitePhoto(incoming())
+        && isAdmin()
+        && incoming().slotKey == existing().slotKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'section',
+          'label',
+          'imageData',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(slotId) && isAdmin();
+    }
+
+    // ---- Public Photo Manifest ----
+    match /sitePhotoManifest/{manifestId} {
+      allow get: if isValidId(manifestId) && manifestId == 'current';
+      allow list: if false;
+      allow create: if isValidId(manifestId)
+        && manifestId == 'current'
+        && isValidSitePhotoManifest(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(manifestId)
+        && manifestId == 'current'
+        && isValidSitePhotoManifest(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'activeSlots',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(manifestId) && manifestId == 'current' && isAdmin();
     }
   }
 }

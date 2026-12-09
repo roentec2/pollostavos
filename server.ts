@@ -4,13 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_CATALOG_DATA } from './src/data/menuData.ts';
 import type { DynamicCatalogData } from './src/types.ts';
 import {
+  applyServerPhotoOverrides,
   clearMenuCache,
+  deleteStoredPhoto,
+  ensurePhotosHydrated,
   fetchPublicSpreadsheetCatalog,
   getActiveSpreadsheetId,
   getActiveSpreadsheetUrl,
   getPublicMenuData,
+  getStoredPhotoBinary,
   readState,
   sanitizePublicCatalog,
+  saveStoredPhoto,
   verifyFirebaseAdminToken,
   writeState,
 } from './server/sheetsBackend.ts';
@@ -34,6 +39,119 @@ async function startServer() {
     res.json(catalog);
   });
 
+  // Public binary image route for admin-uploaded section photos
+  app.get('/api/photos/:slotKey', async (req, res) => {
+    const slotKey = String(req.params.slotKey || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(slotKey)) {
+      res.status(400).end();
+      return;
+    }
+    const img = await getStoredPhotoBinary(slotKey);
+    if (!img) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', img.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.status(200).send(img.buffer);
+  });
+
+  // Protected admin endpoint: list custom uploaded photo slots
+  app.get('/api/admin/photos', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+    const state = await ensurePhotosHydrated();
+    const customSlots = Object.keys(state.photos);
+    res.json({ ok: true, customSlots });
+  });
+
+  // Protected admin endpoint: upload/replace a section photo
+  app.post('/api/admin/photos', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+
+    const body = req.body as {
+      slotKey?: unknown;
+      section?: unknown;
+      label?: unknown;
+      imageData?: unknown;
+    };
+
+    const slotKey =
+      typeof body.slotKey === 'string' &&
+      /^[a-zA-Z0-9_-]{1,128}$/.test(body.slotKey.trim())
+        ? body.slotKey.trim()
+        : null;
+    const section =
+      typeof body.section === 'string' &&
+      ['inicio', 'promociones', 'menu', 'paquetes', 'complementos'].includes(
+        body.section
+      )
+        ? body.section
+        : null;
+    const label =
+      typeof body.label === 'string' && body.label.trim().length > 0
+        ? body.label.trim().slice(0, 120)
+        : slotKey || 'Foto';
+    const imageData =
+      typeof body.imageData === 'string' &&
+      body.imageData.length >= 20 &&
+      body.imageData.length <= 320_000 &&
+      /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(
+        body.imageData
+      )
+        ? body.imageData
+        : null;
+
+    if (!slotKey || !section || !imageData) {
+      res
+        .status(400)
+        .json({ error: 'Datos de imagen inválidos o demasiado pesados.' });
+      return;
+    }
+
+    const saved = saveStoredPhoto(slotKey, section, label, imageData);
+    const catalog = await getPublicMenuData(false);
+    const state = await ensurePhotosHydrated();
+    res.json({
+      ok: true,
+      slotKey: saved.slotKey,
+      photoUrl: `/api/photos/${encodeURIComponent(saved.slotKey)}?v=${encodeURIComponent(saved.updatedAt)}`,
+      customSlots: Object.keys(state.photos),
+      catalog,
+    });
+  });
+
+  // Protected admin endpoint: restore default photo for a slot
+  app.delete('/api/admin/photos/:slotKey', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+
+    const slotKey = String(req.params.slotKey || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(slotKey)) {
+      res.status(400).json({ error: 'Identificador de foto inválido.' });
+      return;
+    }
+
+    deleteStoredPhoto(slotKey);
+    const catalog = await getPublicMenuData(false);
+    const state = await ensurePhotosHydrated();
+    res.json({
+      ok: true,
+      customSlots: Object.keys(state.photos),
+      catalog,
+    });
+  });
+
   // Protected admin endpoint: requires verified Firebase Admin token
   app.get('/api/admin/sheet-info', async (req, res) => {
     const verify = await verifyFirebaseAdminToken(req.headers.authorization);
@@ -45,6 +163,7 @@ async function startServer() {
       return;
     }
 
+    const photosState = await ensurePhotosHydrated();
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -62,6 +181,12 @@ async function startServer() {
       }
     }
 
+    const catalogWithPhotos = applyServerPhotoOverrides({
+      ...catalog,
+      spreadsheetId,
+      spreadsheetUrl,
+    });
+
     res.json({
       ok: true,
       adminEmail: verify.email,
@@ -69,11 +194,8 @@ async function startServer() {
       spreadsheetUrl,
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
-      catalog: {
-        ...catalog,
-        spreadsheetId,
-        spreadsheetUrl,
-      },
+      customSlots: Object.keys(photosState.photos),
+      catalog: catalogWithPhotos,
     });
   });
 
@@ -88,6 +210,7 @@ async function startServer() {
       return;
     }
 
+    const photosState = await ensurePhotosHydrated();
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -98,7 +221,10 @@ async function startServer() {
       spreadsheetUrl,
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
-      catalog: state.cachedCatalog || DEFAULT_CATALOG_DATA,
+      customSlots: Object.keys(photosState.photos),
+      catalog: applyServerPhotoOverrides(
+        state.cachedCatalog || DEFAULT_CATALOG_DATA
+      ),
     });
   });
 
@@ -173,12 +299,14 @@ async function startServer() {
       ok: true,
       spreadsheetId,
       spreadsheetUrl,
-      catalog: nextCatalog ?? {
-        ...DEFAULT_CATALOG_DATA,
-        source: 'sheets' as const,
-        spreadsheetId,
-        spreadsheetUrl,
-      },
+      catalog: applyServerPhotoOverrides(
+        nextCatalog ?? {
+          ...DEFAULT_CATALOG_DATA,
+          source: 'sheets' as const,
+          spreadsheetId,
+          spreadsheetUrl,
+        }
+      ),
     });
   });
 

@@ -287,3 +287,149 @@ export async function grantAdminAccessInFirestore(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+const SITE_PHOTO_MANIFEST_PATH = 'sitePhotoManifest/current';
+
+export async function fetchPhotoOverridesFromFirestore(): Promise<
+  Record<string, string>
+> {
+  try {
+    const manifestSnap = await getDoc(doc(db, 'sitePhotoManifest', 'current'));
+    if (!manifestSnap.exists()) return {};
+    const manifestData = manifestSnap.data() as { activeSlots?: unknown };
+    const activeSlots = Array.isArray(manifestData.activeSlots)
+      ? manifestData.activeSlots
+          .filter((s): s is string => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(s))
+          .slice(0, 40)
+      : [];
+
+    if (activeSlots.length === 0) return {};
+
+    const results = await Promise.all(
+      activeSlots.map(async (slotKey) => {
+        try {
+          const snap = await getDoc(doc(db, 'sitePhotos', slotKey));
+          if (!snap.exists()) return null;
+          const data = snap.data() as { imageData?: unknown };
+          if (
+            typeof data.imageData === 'string' &&
+            /^data:image\/(webp|jpeg|png);base64,/.test(data.imageData)
+          ) {
+            return [slotKey, data.imageData] as const;
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const out: Record<string, string> = {};
+    for (const pair of results) {
+      if (pair) {
+        out[pair[0]] = pair[1];
+      }
+    }
+    return out;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, SITE_PHOTO_MANIFEST_PATH);
+  }
+}
+
+export async function saveSitePhotoToFirestore(
+  slotKey: string,
+  section: 'inicio' | 'promociones' | 'menu' | 'paquetes' | 'complementos',
+  label: string,
+  imageData: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Debes iniciar sesión con Google para guardar la foto.');
+  }
+
+  const cleanSlot = slotKey.trim().slice(0, 128);
+  const cleanLabel = label.trim().slice(0, 120) || cleanSlot;
+  const photoPath = `sitePhotos/${cleanSlot}`;
+  const photoRef = doc(db, 'sitePhotos', cleanSlot);
+
+  try {
+    const existing = await getDoc(photoRef);
+    if (!existing.exists()) {
+      await setDoc(photoRef, {
+        slotKey: cleanSlot,
+        section,
+        label: cleanLabel,
+        imageData,
+        updatedByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(photoRef, {
+        section,
+        label: cleanLabel,
+        imageData,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, photoPath);
+  }
+
+  const manifestRef = doc(db, 'sitePhotoManifest', 'current');
+  try {
+    const manifestSnap = await getDoc(manifestRef);
+    if (!manifestSnap.exists()) {
+      await setDoc(manifestRef, {
+        activeSlots: [cleanSlot],
+        updatedByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const currentSlots = Array.isArray(manifestSnap.data()?.activeSlots)
+        ? (manifestSnap.data().activeSlots as string[])
+        : [];
+      const nextSlots = Array.from(new Set([...currentSlots, cleanSlot])).slice(0, 40);
+      await updateDoc(manifestRef, {
+        activeSlots: nextSlots,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, SITE_PHOTO_MANIFEST_PATH);
+  }
+}
+
+export async function deleteSitePhotoFromFirestore(slotKey: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const cleanSlot = slotKey.trim().slice(0, 128);
+  const photoPath = `sitePhotos/${cleanSlot}`;
+
+  try {
+    await deleteDoc(doc(db, 'sitePhotos', cleanSlot));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, photoPath);
+  }
+
+  const manifestRef = doc(db, 'sitePhotoManifest', 'current');
+  try {
+    const manifestSnap = await getDoc(manifestRef);
+    if (manifestSnap.exists()) {
+      const currentSlots = Array.isArray(manifestSnap.data()?.activeSlots)
+        ? (manifestSnap.data().activeSlots as string[])
+        : [];
+      const nextSlots = currentSlots.filter((s) => s !== cleanSlot);
+      await updateDoc(manifestRef, {
+        activeSlots: nextSlots,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, SITE_PHOTO_MANIFEST_PATH);
+  }
+}

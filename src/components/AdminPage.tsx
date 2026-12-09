@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   ArrowLeft,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -14,6 +15,8 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   createPollosTavosSpreadsheet,
@@ -28,11 +31,20 @@ import {
 } from '../lib/firebaseAuth';
 import {
   deleteSheetConfigFromFirestore,
+  deleteSitePhotoFromFirestore,
   fetchPrivateSheetConfigFromFirestore,
   savePublicCatalogToFirestore,
   saveSheetConfigToFirestore,
+  saveSitePhotoToFirestore,
 } from '../lib/firestoreStore';
+import { compressImageFile } from '../lib/imageUpload';
+import {
+  buildPhotoSlotsFromCatalog,
+  type PhotoSection,
+  type PhotoSlotDescriptor,
+} from '../lib/photoSlots';
 import { DynamicCatalogData } from '../types';
+import { ResilientImage } from './ResilientImage';
 
 interface AdminPageProps {
   user: User | null;
@@ -56,10 +68,19 @@ interface AdminSheetInfoResponse {
   spreadsheetUrl?: string | null;
   envSheetConfigured?: boolean;
   envAdminConfigured?: boolean;
+  customSlots?: string[];
   catalog?: DynamicCatalogData;
   needsClaim?: boolean;
   error?: string;
 }
+
+const PHOTO_SECTION_TABS: { id: PhotoSection; label: string }[] = [
+  { id: 'inicio', label: 'Inicio' },
+  { id: 'promociones', label: 'Promociones' },
+  { id: 'menu', label: 'Menú' },
+  { id: 'paquetes', label: 'Paquetes' },
+  { id: 'complementos', label: 'Complementos' },
+];
 
 export function AdminPage({
   user,
@@ -76,6 +97,9 @@ export function AdminPage({
   const [privateSheetUrl, setPrivateSheetUrl] = useState<string | null>(null);
   const [envSheetConfigured, setEnvSheetConfigured] = useState(false);
   const [envAdminConfigured, setEnvAdminConfigured] = useState(false);
+  const [customSlotKeys, setCustomSlotKeys] = useState<string[]>([]);
+  const [activePhotoSection, setActivePhotoSection] = useState<PhotoSection>('inicio');
+  const [uploadingSlotKey, setUploadingSlotKey] = useState<string | null>(null);
 
   const [sheetInput, setSheetInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
@@ -87,6 +111,18 @@ export function AdminPage({
   const onCatalogUpdatedRef = useRef(onCatalogUpdated);
   onCatalogUpdatedRef.current = onCatalogUpdated;
   const lastVerifiedUidRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingPhotoSlotRef = useRef<PhotoSlotDescriptor | null>(null);
+
+  const customSlotSet = useMemo(() => new Set(customSlotKeys), [customSlotKeys]);
+  const allPhotoSlots = useMemo(
+    () => buildPhotoSlotsFromCatalog(catalog, customSlotSet),
+    [catalog, customSlotSet]
+  );
+  const visiblePhotoSlots = useMemo(
+    () => allPhotoSlots.filter((slot) => slot.section === activePhotoSection),
+    [allPhotoSlots, activePhotoSection]
+  );
 
   const verifyAdminSession = useCallback(async () => {
     const idToken = await getFirebaseIdToken();
@@ -112,6 +148,9 @@ export function AdminPage({
         setAdminEmail(data.adminEmail || user?.email || null);
         setEnvSheetConfigured(Boolean(data.envSheetConfigured));
         setEnvAdminConfigured(Boolean(data.envAdminConfigured));
+        if (Array.isArray(data.customSlots)) {
+          setCustomSlotKeys(data.customSlots);
+        }
 
         if (data.spreadsheetId && data.spreadsheetUrl) {
           setPrivateSheetId(data.spreadsheetId);
@@ -439,6 +478,147 @@ export function AdminPage({
     }
   };
 
+  const triggerPhotoUpload = (slot: PhotoSlotDescriptor) => {
+    pendingPhotoSlotRef.current = slot;
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handlePhotoFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const slot = pendingPhotoSlotRef.current;
+    pendingPhotoSlotRef.current = null;
+    if (!file || !slot) return;
+
+    setUploadingSlotKey(slot.slotKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const compressed = await compressImageFile(file);
+      const idToken = await getFirebaseIdToken();
+      if (!idToken) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+
+      const res = await fetch('/api/admin/photos', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          slotKey: slot.slotKey,
+          section: slot.section,
+          label: slot.label,
+          imageData: compressed.dataUrl,
+        }),
+      });
+
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        customSlots?: string[];
+        catalog?: DynamicCatalogData;
+      };
+
+      if (!res.ok || !payload.ok) {
+        throw new Error(payload.error || 'No se pudo subir la foto.');
+      }
+
+      if (Array.isArray(payload.customSlots)) {
+        setCustomSlotKeys(payload.customSlots);
+      } else {
+        setCustomSlotKeys((prev) =>
+          Array.from(new Set([...prev, slot.slotKey]))
+        );
+      }
+
+      if (payload.catalog) {
+        onCatalogUpdated(payload.catalog);
+      }
+
+      try {
+        await saveSitePhotoToFirestore(
+          slot.slotKey,
+          slot.section,
+          slot.label,
+          compressed.dataUrl
+        );
+      } catch {
+        // Non-fatal if server-only admin without Firestore rule entry
+      }
+
+      setStatusMessage(
+        `Foto de "${slot.label}" actualizada (${compressed.sizeKB} KB) y visible desde cualquier dispositivo.`
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error al subir la fotografía.'
+      );
+    } finally {
+      setUploadingSlotKey(null);
+    }
+  };
+
+  const handleResetPhoto = async (slot: PhotoSlotDescriptor) => {
+    setUploadingSlotKey(slot.slotKey);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const idToken = await getFirebaseIdToken();
+      if (!idToken) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+
+      const res = await fetch(
+        `/api/admin/photos/${encodeURIComponent(slot.slotKey)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${idToken}` },
+        }
+      );
+
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        customSlots?: string[];
+        catalog?: DynamicCatalogData;
+      };
+
+      if (!res.ok || !payload.ok) {
+        throw new Error(payload.error || 'No se pudo restaurar la foto.');
+      }
+
+      if (Array.isArray(payload.customSlots)) {
+        setCustomSlotKeys(payload.customSlots);
+      } else {
+        setCustomSlotKeys((prev) => prev.filter((k) => k !== slot.slotKey));
+      }
+
+      if (payload.catalog) {
+        onCatalogUpdated(payload.catalog);
+      }
+
+      try {
+        await deleteSitePhotoFromFirestore(slot.slotKey);
+      } catch {
+        // Non-fatal
+      }
+
+      setStatusMessage(`Se restauró la foto original de "${slot.label}".`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error al restaurar la foto.'
+      );
+    } finally {
+      setUploadingSlotKey(null);
+    }
+  };
+
   return (
     <div className="max-w-3xl mx-auto py-4 space-y-5">
       <div className="flex items-center justify-between gap-3">
@@ -665,6 +845,128 @@ export function AdminPage({
                       </button>
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Section Photo Manager */}
+              <div className="rounded-xl border border-outline-variant/30 p-4 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Camera className="w-4 h-4 text-flame-red flex-shrink-0" />
+                    <div>
+                      <h2 className="text-sm font-bold text-charcoal-black">
+                        Fotos de cada sección
+                      </h2>
+                      <p className="text-xs text-on-surface-variant">
+                        Sube imágenes desde cualquier PC; se optimizan y guardan para todos tus clientes.
+                      </p>
+                    </div>
+                  </div>
+                  {customSlotKeys.length > 0 && (
+                    <span className="text-[11px] font-bold text-secondary whitespace-nowrap">
+                      {customSlotKeys.length}{' '}
+                      {customSlotKeys.length === 1 ? 'foto personalizada' : 'fotos personalizadas'}
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoFileSelected}
+                  className="hidden"
+                />
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {PHOTO_SECTION_TABS.map((tab) => {
+                    const active = activePhotoSection === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActivePhotoSection(tab.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-flame-red text-white shadow-xs'
+                            : 'bg-warm-cream text-on-surface-variant hover:text-charcoal-black border border-outline-variant/30'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {visiblePhotoSlots.map((slot) => {
+                    const isUploadingThis = uploadingSlotKey === slot.slotKey;
+                    const anyPhotoBusy = uploadingSlotKey !== null;
+                    return (
+                      <div
+                        key={slot.slotKey}
+                        className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-3 flex items-center gap-3"
+                      >
+                        <div className="w-20 h-16 rounded-lg overflow-hidden bg-surface-container flex-shrink-0 border border-outline-variant/25">
+                          <ResilientImage
+                            src={slot.currentUrl}
+                            alt={slot.label}
+                            className="w-full h-full object-cover"
+                            fallbackLabel={slot.label}
+                          />
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <h3 className="text-xs font-extrabold text-charcoal-black truncate">
+                              {slot.label}
+                            </h3>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                slot.isCustom
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-surface-container text-on-surface-variant'
+                              }`}
+                            >
+                              {slot.isCustom ? 'Personalizada' : 'Original'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-on-surface-variant truncate">
+                            {slot.subtitle}
+                          </p>
+
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={anyPhotoBusy || isBusy}
+                              onClick={() => triggerPhotoUpload(slot)}
+                              className="px-2.5 py-1.5 rounded-lg bg-charcoal-black hover:bg-flame-red text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Upload
+                                className={`w-3 h-3 ${isUploadingThis ? 'animate-pulse' : ''}`}
+                              />
+                              <span>
+                                {isUploadingThis ? 'Guardando...' : 'Subir foto'}
+                              </span>
+                            </button>
+
+                            {slot.isCustom && (
+                              <button
+                                type="button"
+                                disabled={anyPhotoBusy || isBusy}
+                                onClick={() => handleResetPhoto(slot)}
+                                title="Restaurar foto original"
+                                className="px-2 py-1.5 rounded-lg bg-surface-container hover:bg-error-container text-on-surface-variant hover:text-flame-red text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Original</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

@@ -9,8 +9,12 @@ import { OrderView } from './components/OrderView';
 import { Toast } from './components/Toast';
 import { DEFAULT_CATALOG_DATA, INITIAL_CART_ITEMS } from './data/menuData';
 import { initAuth } from './lib/firebaseAuth';
-import { fetchPublicCatalogFromFirestore } from './lib/firestoreStore';
-import { getStoreOpenStatus } from './lib/storeSchedule';
+import {
+  fetchPhotoOverridesFromFirestore,
+  fetchPublicCatalogFromFirestore,
+} from './lib/firestoreStore';
+import { applyPhotoOverridesToCatalog } from './lib/photoSlots';
+import { getPromoAvailability, getStoreOpenStatus } from './lib/storeSchedule';
 import { CartItem, DynamicCatalogData, TabId } from './types';
 
 const STORAGE_KEY = 'pollos_tavos_cart_v1';
@@ -72,9 +76,14 @@ export default function App() {
     if (force || !firestoreCheckedRef.current) {
       firestoreCheckedRef.current = true;
       try {
-        const fsCatalog = await fetchPublicCatalogFromFirestore();
+        const [fsCatalog, fsPhotos] = await Promise.all([
+          fetchPublicCatalogFromFirestore(),
+          fetchPhotoOverridesFromFirestore().catch(() => ({})),
+        ]);
         if (fsCatalog && fsCatalog.source === 'sheets') {
-          setCatalog(fsCatalog);
+          setCatalog(applyPhotoOverridesToCatalog(fsCatalog, fsPhotos));
+        } else if (Object.keys(fsPhotos).length > 0) {
+          setCatalog((prev) => applyPhotoOverridesToCatalog(prev, fsPhotos));
         }
       } catch {
         // Ignore if Firestore publicCatalog is not seeded yet
@@ -134,6 +143,15 @@ export default function App() {
     [catalog.storeInfo, now]
   );
 
+  useEffect(() => {
+    setCartItems((prev) => {
+      const filtered = prev.filter(
+        (it) => getPromoAvailability({ id: it.id, name: it.name, badge: it.badge }, now).isActive
+      );
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [now]);
+
   const handleSelectTab = (tab: TabId) => {
     if (isAdminRoute) {
       window.history.pushState({}, '', '/');
@@ -168,6 +186,14 @@ export default function App() {
   const handleAddToCart = (newItem: Omit<CartItem, 'qty'>, qty = 1) => {
     if (!openStatus.isOpen) {
       showToast(`Cerrado (${catalog.storeInfo.hours})`);
+      return;
+    }
+    const promoCheck = getPromoAvailability(
+      { id: newItem.id, name: newItem.name, badge: newItem.badge },
+      now
+    );
+    if (!promoCheck.isActive) {
+      showToast(promoCheck.reason || 'Promoción disponible solo los miércoles');
       return;
     }
     setCartItems((prev) => {
@@ -225,6 +251,7 @@ export default function App() {
               <InicioView
                 catalog={catalog}
                 openStatus={openStatus}
+                now={now}
                 onNavigate={handleSelectTab}
                 onAddToCart={handleAddToCart}
               />
@@ -233,6 +260,7 @@ export default function App() {
               <MenuView
                 catalog={catalog}
                 openStatus={openStatus}
+                now={now}
                 onAddToCart={handleAddToCart}
               />
             )}

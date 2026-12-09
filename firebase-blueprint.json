@@ -184,6 +184,98 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SitePhoto": {
+      "title": "SitePhoto",
+      "description": "Admin-uploaded compressed photo stored in Firestore for cross-device persistence.",
+      "type": "object",
+      "properties": {
+        "slotKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique identifier of the storefront photo slot."
+        },
+        "section": {
+          "type": "string",
+          "enum": ["inicio", "promociones", "menu", "paquetes", "complementos"],
+          "description": "Storefront section that uses this photo."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable label of the photo slot."
+        },
+        "imageData": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 300000,
+          "pattern": "^data:image/(webp|jpeg|png);base64,",
+          "description": "Compressed base64 data URI of the uploaded photo."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who uploaded this photo."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial upload."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": [
+        "slotKey",
+        "section",
+        "label",
+        "imageData",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SitePhotoManifest": {
+      "title": "SitePhotoManifest",
+      "description": "Index of active custom photo slot keys so clients fetch only customized slots.",
+      "type": "object",
+      "properties": {
+        "activeSlots": {
+          "type": "array",
+          "description": "Bounded list of customized photo slot keys."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who updated the manifest."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "activeSlots",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -198,6 +290,14 @@
     "/publicCatalog/{catalogId}": {
       "schema": { "$ref": "#/entities/PublicCatalog" },
       "description": "Publicly readable sanitized catalog snapshot updated exclusively by admins."
+    },
+    "/sitePhotos/{slotId}": {
+      "schema": { "$ref": "#/entities/SitePhoto" },
+      "description": "Publicly readable custom photos uploaded by verified admins."
+    },
+    "/sitePhotoManifest/{manifestId}": {
+      "schema": { "$ref": "#/entities/SitePhotoManifest" },
+      "description": "Manifest listing active custom photo slots."
     }
   }
 }

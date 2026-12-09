@@ -119,6 +119,30 @@ export async function runRulesSecurityTests() {
     // 12. Unauthorized collection list scraping
     await assertFails(getDocs(collection(unauthCtx.firestore(), 'adminConfig')));
     await assertFails(getDocs(collection(unauthCtx.firestore(), 'publicCatalog')));
+    await assertFails(getDocs(collection(unauthCtx.firestore(), 'sitePhotos')));
+    // 13. Non-admin photo upload or poisoned imageData URI
+    await assertFails(
+      setDoc(doc(regularUserCtx.firestore(), 'sitePhotos', 'hero_grill'), {
+        slotKey: 'hero_grill',
+        section: 'inicio',
+        label: 'Hero',
+        imageData: 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4',
+        updatedByUid: 'user-uid-2',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminCtx.firestore(), 'sitePhotos', 'hero_grill'), {
+        slotKey: 'hero_grill',
+        section: 'inicio',
+        label: 'Hero',
+        imageData: 'javascript:alert(1)//1234567890',
+        updatedByUid: 'admin-uid-1',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } finally {
     await testEnv.cleanup();
   }

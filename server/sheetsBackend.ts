@@ -7,6 +7,7 @@ import {
   parseSheetTablesToCatalog,
 } from '../src/data/menuData.ts';
 import type { RawSheetTables } from '../src/data/menuData.ts';
+import { applyPhotoOverridesToCatalog } from '../src/lib/photoSlots.ts';
 import type { DynamicCatalogData } from '../src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -15,6 +16,8 @@ const __dirname = path.dirname(__filename);
 const LOCAL_DATA_DIR = path.resolve(__dirname, '..', '.data');
 const LOCAL_STATE_FILE = path.join(LOCAL_DATA_DIR, 'sheet-state.json');
 const TMP_STATE_FILE = path.join(os.tmpdir(), 'pollos-tavos-sheet-state.json');
+const LOCAL_PHOTOS_FILE = path.join(LOCAL_DATA_DIR, 'photos-state.json');
+const TMP_PHOTOS_FILE = path.join(os.tmpdir(), 'pollos-tavos-photos-state.json');
 
 const FIREBASE_CONFIG_PATH = path.resolve(
   __dirname,
@@ -22,14 +25,23 @@ const FIREBASE_CONFIG_PATH = path.resolve(
   'firebase-applet-config.json'
 );
 
-function getFirebaseApiKey(): string {
+interface FirebaseClientConfig {
+  apiKey?: string;
+  projectId?: string;
+  firestoreDatabaseId?: string;
+}
+
+function getFirebaseConfig(): FirebaseClientConfig {
   try {
     const raw = fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as { apiKey?: string };
-    return parsed.apiKey || '';
+    return JSON.parse(raw) as FirebaseClientConfig;
   } catch {
-    return '';
+    return {};
   }
+}
+
+function getFirebaseApiKey(): string {
+  return getFirebaseConfig().apiKey || '';
 }
 
 export interface PersistedSheetState {
@@ -111,11 +123,231 @@ export function getActiveSpreadsheetUrl(
   return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 }
 
+export interface StoredPhotoEntry {
+  slotKey: string;
+  section: string;
+  label: string;
+  imageData: string;
+  updatedAt: string;
+}
+
+export interface PersistedPhotosState {
+  photos: Record<string, StoredPhotoEntry>;
+  updatedAt: string | null;
+}
+
+let memoryPhotosCache: PersistedPhotosState | null = null;
+let firestoreHydrationPromise: Promise<void> | null = null;
+let firestoreHydrated = false;
+
+export function readPhotosState(): PersistedPhotosState {
+  if (memoryPhotosCache) return memoryPhotosCache;
+  for (const candidate of [LOCAL_PHOTOS_FILE, TMP_PHOTOS_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<PersistedPhotosState>;
+        if (parsed && parsed.photos && typeof parsed.photos === 'object') {
+          memoryPhotosCache = {
+            photos: parsed.photos,
+            updatedAt: parsed.updatedAt ?? null,
+          };
+          return memoryPhotosCache;
+        }
+      }
+    } catch {
+      // Try next file
+    }
+  }
+  memoryPhotosCache = { photos: {}, updatedAt: null };
+  return memoryPhotosCache;
+}
+
+export function writePhotosState(next: PersistedPhotosState) {
+  memoryPhotosCache = next;
+  const serialized = JSON.stringify(next);
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_PHOTOS_FILE, serialized, 'utf-8');
+    return;
+  } catch {
+    // Fallback to /tmp on read-only FS
+  }
+  try {
+    fs.writeFileSync(TMP_PHOTOS_FILE, serialized, 'utf-8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function ensurePhotosHydrated(): Promise<PersistedPhotosState> {
+  const current = readPhotosState();
+  if (firestoreHydrated || Object.keys(current.photos).length > 0) {
+    firestoreHydrated = true;
+    return current;
+  }
+
+  if (!firestoreHydrationPromise) {
+    firestoreHydrationPromise = (async () => {
+      try {
+        const cfg = getFirebaseConfig();
+        if (!cfg.projectId || !cfg.firestoreDatabaseId) return;
+        const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          cfg.projectId
+        )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents`;
+
+        const manifestRes = await fetch(`${base}/sitePhotoManifest/current`, {
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!manifestRes.ok) return;
+
+        const manifestDoc = (await manifestRes.json()) as {
+          fields?: {
+            activeSlots?: {
+              arrayValue?: { values?: Array<{ stringValue?: string }> };
+            };
+          };
+        };
+
+        const slots = (manifestDoc.fields?.activeSlots?.arrayValue?.values || [])
+          .map((v) => v.stringValue || '')
+          .filter((s) => /^[a-zA-Z0-9_-]{1,128}$/.test(s))
+          .slice(0, 40);
+
+        if (slots.length === 0) return;
+
+        const hydratedPhotos: Record<string, StoredPhotoEntry> = {};
+        await Promise.all(
+          slots.map(async (slotKey) => {
+            try {
+              const photoRes = await fetch(`${base}/sitePhotos/${encodeURIComponent(slotKey)}`, {
+                signal: AbortSignal.timeout(4000),
+              });
+              if (!photoRes.ok) return;
+              const docJson = (await photoRes.json()) as {
+                fields?: {
+                  section?: { stringValue?: string };
+                  label?: { stringValue?: string };
+                  imageData?: { stringValue?: string };
+                  updatedAt?: { timestampValue?: string };
+                };
+              };
+              const imageData = docJson.fields?.imageData?.stringValue || '';
+              if (!/^data:image\/(webp|jpeg|png);base64,/.test(imageData)) return;
+              hydratedPhotos[slotKey] = {
+                slotKey,
+                section: docJson.fields?.section?.stringValue || 'inicio',
+                label: docJson.fields?.label?.stringValue || slotKey,
+                imageData,
+                updatedAt:
+                  docJson.fields?.updatedAt?.timestampValue ||
+                  new Date().toISOString(),
+              };
+            } catch {
+              // Skip failed slot
+            }
+          })
+        );
+
+        if (Object.keys(hydratedPhotos).length > 0) {
+          writePhotosState({
+            photos: hydratedPhotos,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Non-fatal if Firestore REST unreachable
+      } finally {
+        firestoreHydrated = true;
+      }
+    })();
+  }
+
+  await firestoreHydrationPromise;
+  return readPhotosState();
+}
+
+export function getPhotoUrlOverrides(): Record<string, string> {
+  const { photos } = readPhotosState();
+  const map: Record<string, string> = {};
+  for (const [slotKey, entry] of Object.entries(photos)) {
+    if (entry && entry.imageData) {
+      const version = encodeURIComponent(entry.updatedAt || '1');
+      map[slotKey] = `/api/photos/${encodeURIComponent(slotKey)}?v=${version}`;
+    }
+  }
+  return map;
+}
+
+export function applyServerPhotoOverrides(
+  catalog: DynamicCatalogData
+): DynamicCatalogData {
+  const overrides = getPhotoUrlOverrides();
+  return applyPhotoOverridesToCatalog(catalog, overrides);
+}
+
+export function saveStoredPhoto(
+  slotKey: string,
+  section: string,
+  label: string,
+  imageData: string
+): StoredPhotoEntry {
+  const state = readPhotosState();
+  const entry: StoredPhotoEntry = {
+    slotKey,
+    section,
+    label,
+    imageData,
+    updatedAt: new Date().toISOString(),
+  };
+  writePhotosState({
+    photos: {
+      ...state.photos,
+      [slotKey]: entry,
+    },
+    updatedAt: entry.updatedAt,
+  });
+  firestoreHydrated = true;
+  clearMenuCache();
+  return entry;
+}
+
+export function deleteStoredPhoto(slotKey: string): void {
+  const state = readPhotosState();
+  if (!state.photos[slotKey]) return;
+  const nextPhotos = { ...state.photos };
+  delete nextPhotos[slotKey];
+  writePhotosState({
+    photos: nextPhotos,
+    updatedAt: new Date().toISOString(),
+  });
+  clearMenuCache();
+}
+
+export async function getStoredPhotoBinary(slotKey: string): Promise<{
+  mimeType: string;
+  buffer: Buffer;
+} | null> {
+  const state = await ensurePhotosHydrated();
+  const entry = state.photos[slotKey];
+  if (!entry?.imageData) return null;
+  const match = entry.imageData.match(
+    /^data:(image\/(?:webp|jpeg|png));base64,([A-Za-z0-9+/=]+)$/
+  );
+  if (!match) return null;
+  return {
+    mimeType: match[1],
+    buffer: Buffer.from(match[2], 'base64'),
+  };
+}
+
 // Strip private spreadsheet identifiers before returning catalog to customers
 export function sanitizePublicCatalog(
   catalog: DynamicCatalogData
 ): DynamicCatalogData {
-  return {
+  const withDefaults: DynamicCatalogData = {
     ...catalog,
     storeInfo: {
       ...catalog.storeInfo,
@@ -125,6 +357,7 @@ export function sanitizePublicCatalog(
     spreadsheetId: null,
     spreadsheetUrl: null,
   };
+  return applyServerPhotoOverrides(withDefaults);
 }
 
 const SHEET_TABS = [
@@ -226,6 +459,7 @@ export async function fetchPublicSpreadsheetCatalog(
 export async function getPublicMenuData(
   forceRefresh = false
 ): Promise<DynamicCatalogData> {
+  await ensurePhotosHydrated();
   const state = readState();
   const targetSheetId = getActiveSpreadsheetId(state);
 

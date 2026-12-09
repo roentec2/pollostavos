@@ -14,13 +14,14 @@ import {
   Zap,
   ZoomIn,
 } from 'lucide-react';
-import type { StoreOpenStatus } from '../lib/storeSchedule';
+import { getPromoAvailability, type StoreOpenStatus } from '../lib/storeSchedule';
 import { CartItem, CategoryId, DynamicCatalogData } from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface MenuViewProps {
   catalog: DynamicCatalogData;
   openStatus: StoreOpenStatus;
+  now?: Date;
   onAddToCart: (item: Omit<CartItem, 'qty'>, qty?: number) => void;
 }
 
@@ -30,6 +31,7 @@ interface PreviewItem {
   image: string;
   badge?: string;
   price?: number;
+  inactiveReason?: string;
   cartItem?: Omit<CartItem, 'qty'>;
 }
 
@@ -41,7 +43,7 @@ const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'complementos', label: 'Complementos' },
 ];
 
-export function MenuView({ catalog, openStatus, onAddToCart }: MenuViewProps) {
+export function MenuView({ catalog, openStatus, now, onAddToCart }: MenuViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
   const [variantQuantities, setVariantQuantities] = useState<Record<string, number>>({});
   const [previewItem, setPreviewItem] = useState<PreviewItem | null>(null);
@@ -157,118 +159,145 @@ export function MenuView({ catalog, openStatus, onAddToCart }: MenuViewProps) {
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 w-full">
-            {promoItems.map((item, idx) => (
-              <article
-                key={item.id}
-                className={`flex flex-col bg-surface-container-lowest rounded-xl border border-outline-variant/20 shadow-sm hover:shadow-md overflow-hidden relative transition-shadow ${
-                  idx === promoItems.length - 1 && promoItems.length % 2 === 1
-                    ? 'col-span-2 sm:col-span-1'
-                    : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPreviewItem({
-                      title: item.name,
-                      description: item.shortDesc,
-                      image: item.image,
-                      badge: item.badge,
-                      price: item.price,
-                      cartItem: {
-                        id: item.id,
-                        name: item.name,
-                        description: item.shortDesc,
-                        price: item.price,
-                        image: item.image,
-                        badge: item.badge,
-                      },
-                    })
-                  }
-                  aria-label={`Ver imagen más grande de ${item.name}`}
-                  className={`relative w-full bg-surface-container overflow-hidden group cursor-zoom-in text-left block ${
+            {promoItems.map((item, idx) => {
+              const promoAvail = getPromoAvailability(item, now);
+              const canOrderPromo = openStatus.isOpen && promoAvail.isActive;
+              return (
+                <article
+                  key={item.id}
+                  className={`flex flex-col rounded-xl border shadow-sm overflow-hidden relative transition-shadow ${
+                    promoAvail.isActive
+                      ? 'bg-surface-container-lowest border-outline-variant/20 hover:shadow-md'
+                      : 'bg-surface-container-low border-outline-variant/30 opacity-85'
+                  } ${
                     idx === promoItems.length - 1 && promoItems.length % 2 === 1
-                      ? 'aspect-[16/9] sm:aspect-[4/3]'
-                      : 'aspect-[4/3]'
+                      ? 'col-span-2 sm:col-span-1'
+                      : ''
                   }`}
                 >
-                  <ResilientImage
-                    src={item.image}
-                    alt={item.name}
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    fallbackLabel={item.name}
-                  />
-                  {item.badge && (
-                    <span
-                      className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[11px] shadow-sm font-bold flex items-center gap-1 ${
-                        idx % 3 === 0
-                          ? 'bg-flame-red text-on-primary'
-                          : idx % 3 === 1
-                          ? 'bg-roast-amber text-on-primary'
-                          : 'bg-charcoal-black text-on-primary'
-                      }`}
-                    >
-                      {idx % 3 === 0 && <Star className="w-3 h-3" />}
-                      {idx % 3 === 1 && <Zap className="w-3 h-3" />}
-                      {idx % 3 === 2 && <Calendar className="w-3 h-3" />}
-                      <span>{item.badge}</span>
-                    </span>
-                  )}
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-charcoal-black/65 text-white flex items-center justify-center backdrop-blur-xs shadow-sm group-hover:bg-flame-red transition-colors"
-                  >
-                    <ZoomIn className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-
-                <div className="flex flex-col flex-1 p-3 sm:p-4 justify-between gap-2">
-                  <div className="flex flex-col min-w-0">
-                    <h3 className="font-headline text-[15px] sm:text-base leading-tight text-charcoal-black font-bold">
-                      {item.name}
-                    </h3>
-                    <p className="text-xs text-on-surface-variant mt-1 line-clamp-2">
-                      {item.shortDesc}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between mt-auto pt-1.5">
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[10px] text-on-surface-variant leading-none font-semibold">
-                        Precio
-                      </span>
-                      <span className="font-headline text-[17px] text-flame-red font-extrabold leading-tight tabular-nums">
-                        ${item.price}{' '}
-                        <span className="text-[10px] text-on-surface-variant font-normal">
-                          MXN
-                        </span>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!openStatus.isOpen}
-                      aria-label={`Añadir ${item.name}`}
-                      onClick={() =>
-                        onAddToCart({
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewItem({
+                        title: item.name,
+                        description: item.shortDesc,
+                        image: item.image,
+                        badge: item.badge,
+                        price: item.price,
+                        inactiveReason: promoAvail.isActive ? undefined : promoAvail.reason,
+                        cartItem: {
                           id: item.id,
                           name: item.name,
                           description: item.shortDesc,
                           price: item.price,
                           image: item.image,
                           badge: item.badge,
-                        })
-                      }
-                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shadow-sm transition-all ${
-                        openStatus.isOpen
-                          ? 'bg-secondary-fixed text-on-secondary-fixed active:scale-95 hover:bg-flame-red hover:text-on-primary cursor-pointer'
-                          : 'bg-surface-container-high text-on-surface-variant opacity-60 cursor-not-allowed'
+                        },
+                      })
+                    }
+                    aria-label={`Ver imagen más grande de ${item.name}`}
+                    className={`relative w-full bg-surface-container overflow-hidden group cursor-zoom-in text-left block ${
+                      idx === promoItems.length - 1 && promoItems.length % 2 === 1
+                        ? 'aspect-[16/9] sm:aspect-[4/3]'
+                        : 'aspect-[4/3]'
+                    }`}
+                  >
+                    <ResilientImage
+                      src={item.image}
+                      alt={item.name}
+                      className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${
+                        !promoAvail.isActive ? 'grayscale-[60%] opacity-80' : ''
                       }`}
+                      fallbackLabel={item.name}
+                    />
+                    {item.badge && (
+                      <span
+                        className={`absolute top-2 left-2 px-2.5 py-0.5 rounded-full text-[11px] shadow-sm font-bold flex items-center gap-1 ${
+                          !promoAvail.isActive
+                            ? 'bg-charcoal-black/85 text-warm-cream'
+                            : idx % 3 === 0
+                            ? 'bg-flame-red text-on-primary'
+                            : idx % 3 === 1
+                            ? 'bg-roast-amber text-on-primary'
+                            : 'bg-charcoal-black text-on-primary'
+                        }`}
+                      >
+                        {idx % 3 === 0 && <Star className="w-3 h-3" />}
+                        {idx % 3 === 1 && <Zap className="w-3 h-3" />}
+                        {idx % 3 === 2 && <Calendar className="w-3 h-3" />}
+                        <span>{item.badge}</span>
+                      </span>
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-charcoal-black/65 text-white flex items-center justify-center backdrop-blur-xs shadow-sm group-hover:bg-flame-red transition-colors"
                     >
-                      <Plus className="w-5 h-5" />
-                    </button>
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
+
+                  <div className="flex flex-col flex-1 p-3 sm:p-4 justify-between gap-2">
+                    <div className="flex flex-col min-w-0">
+                      <h3 className="font-headline text-[15px] sm:text-base leading-tight text-charcoal-black font-bold">
+                        {item.name}
+                      </h3>
+                      <p className="text-xs text-on-surface-variant mt-1 line-clamp-2">
+                        {item.shortDesc}
+                      </p>
+                      {!promoAvail.isActive && (
+                        <p className="text-[11px] font-bold text-flame-red mt-1 flex items-center gap-1">
+                          <Calendar className="w-3 h-3 flex-shrink-0" />
+                          <span>No activa hoy · Solo miércoles</span>
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between mt-auto pt-1.5">
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[10px] text-on-surface-variant leading-none font-semibold">
+                          Precio
+                        </span>
+                        <span
+                          className={`font-headline text-[17px] font-extrabold leading-tight tabular-nums ${
+                            promoAvail.isActive ? 'text-flame-red' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          ${item.price}{' '}
+                          <span className="text-[10px] text-on-surface-variant font-normal">
+                            MXN
+                          </span>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canOrderPromo}
+                        aria-label={
+                          promoAvail.isActive
+                            ? `Añadir ${item.name}`
+                            : `${item.name} disponible solo los miércoles`
+                        }
+                        onClick={() =>
+                          onAddToCart({
+                            id: item.id,
+                            name: item.name,
+                            description: item.shortDesc,
+                            price: item.price,
+                            image: item.image,
+                            badge: item.badge,
+                          })
+                        }
+                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shadow-sm transition-all ${
+                          canOrderPromo
+                            ? 'bg-secondary-fixed text-on-secondary-fixed active:scale-95 hover:bg-flame-red hover:text-on-primary cursor-pointer'
+                            : 'bg-surface-container-high text-on-surface-variant opacity-60 cursor-not-allowed'
+                        }`}
+                      >
+                        <Plus className="w-5 h-5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         </section>
       )}
@@ -1060,6 +1089,13 @@ export function MenuView({ catalog, openStatus, onAddToCart }: MenuViewProps) {
                 </p>
               )}
 
+              {previewItem.inactiveReason && (
+                <div className="rounded-xl bg-error-container/70 border border-error/25 px-3 py-2 flex items-center gap-2 text-xs font-bold text-on-error-container">
+                  <Calendar className="w-4 h-4 text-flame-red flex-shrink-0" />
+                  <span>{previewItem.inactiveReason}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-outline-variant/25">
                 <button
                   type="button"
@@ -1071,20 +1107,26 @@ export function MenuView({ catalog, openStatus, onAddToCart }: MenuViewProps) {
                 {previewItem.cartItem && (
                   <button
                     type="button"
-                    disabled={!openStatus.isOpen}
+                    disabled={!openStatus.isOpen || Boolean(previewItem.inactiveReason)}
                     onClick={() => {
-                      if (!previewItem.cartItem) return;
+                      if (!previewItem.cartItem || previewItem.inactiveReason) return;
                       onAddToCart(previewItem.cartItem);
                       setPreviewItem(null);
                     }}
                     className={`min-h-[44px] px-5 py-2 rounded-full text-sm font-extrabold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                      openStatus.isOpen
+                      openStatus.isOpen && !previewItem.inactiveReason
                         ? 'bg-flame-red hover:bg-primary text-on-primary shadow-sm active:scale-95 cursor-pointer'
                         : 'bg-surface-container-high text-on-surface-variant opacity-65 cursor-not-allowed'
                     }`}
                   >
                     <Plus className="w-4 h-4" />
-                    <span>{openStatus.isOpen ? 'Agregar al pedido' : 'Cerrado'}</span>
+                    <span>
+                      {previewItem.inactiveReason
+                        ? 'Solo los miércoles'
+                        : openStatus.isOpen
+                        ? 'Agregar al pedido'
+                        : 'Cerrado'}
+                    </span>
                   </button>
                 )}
               </div>

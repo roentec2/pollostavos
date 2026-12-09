@@ -17,13 +17,14 @@ import {
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
-import type { StoreOpenStatus } from '../lib/storeSchedule';
+import { getPromoAvailability, type StoreOpenStatus } from '../lib/storeSchedule';
 import { CartItem, DynamicCatalogData, TabId } from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface InicioViewProps {
   catalog: DynamicCatalogData;
   openStatus: StoreOpenStatus;
+  now?: Date;
   onNavigate: (tab: TabId) => void;
   onAddToCart: (item: Omit<CartItem, 'qty'>, qty?: number) => void;
 }
@@ -31,6 +32,7 @@ interface InicioViewProps {
 export function InicioView({
   catalog,
   openStatus,
+  now,
   onNavigate,
   onAddToCart,
 }: InicioViewProps) {
@@ -261,71 +263,95 @@ export function InicioView({
         {/* Grid de Promociones del Menú */}
         {promoItems.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {promoItems.map((item, idx) => (
-              <article
-                key={item.id}
-                className="flex flex-col bg-surface-container-lowest rounded-2xl overflow-hidden border border-outline-variant/30 shadow-[0_2px_10px_rgba(23,17,16,0.05)] hover:shadow-[0_4px_16px_rgba(23,17,16,0.09)] transition-all"
-              >
-                <div className="relative w-full h-44 sm:h-48 bg-surface-container">
-                  <ResilientImage
-                    src={item.image}
-                    alt={item.name}
-                    className="w-full h-full object-cover"
-                    fallbackLabel={item.name}
-                  />
-                  {item.badge && (
-                    <div className="absolute top-3 left-3 bg-charcoal-black/85 backdrop-blur-sm text-warm-cream px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 shadow-sm">
-                      {idx % 3 === 0 && <Star className="w-3 h-3 text-roast-amber" />}
-                      {idx % 3 === 1 && <Zap className="w-3 h-3 text-roast-amber" />}
-                      {idx % 3 === 2 && <Calendar className="w-3 h-3 text-roast-amber" />}
-                      <span>{item.badge}</span>
-                    </div>
-                  )}
-                  <div className="absolute bottom-3 right-3 bg-surface-container-lowest/95 text-flame-red font-headline text-[20px] sm:text-[22px] font-extrabold px-3 py-0.5 rounded-full shadow-md border border-outline-variant/30 flex items-center tabular-nums">
-                    ${item.price}
-                  </div>
-                </div>
-
-                <div className="p-3.5 sm:p-4 flex flex-col flex-1 justify-between">
-                  <div>
-                    <h3 className="font-headline text-base sm:text-lg text-charcoal-black font-bold leading-snug">
-                      {item.name}
-                    </h3>
-                    <p className="text-[13px] text-on-surface-variant mt-1.5 leading-relaxed">
-                      {item.shortDesc}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between mt-3.5 pt-3 border-t border-outline-variant/20 gap-2">
-                    <span className="text-xs text-on-surface-variant font-semibold">
-                      Promoción vigente
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!openStatus.isOpen}
-                      onClick={() =>
-                        onAddToCart({
-                          id: item.id,
-                          name: item.name,
-                          description: item.shortDesc,
-                          price: item.price,
-                          image: item.image,
-                          badge: item.badge,
-                        })
-                      }
-                      className={`min-h-[44px] px-4 py-2 rounded-full text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                        openStatus.isOpen
-                          ? 'bg-flame-red text-on-primary hover:bg-primary shadow-[0_2px_8px_rgba(193,18,31,0.25)] active:scale-95 cursor-pointer'
-                          : 'bg-surface-container-high text-on-surface-variant opacity-70 cursor-not-allowed'
+            {promoItems.map((item, idx) => {
+              const promoAvail = getPromoAvailability(item, now);
+              const canOrderPromo = openStatus.isOpen && promoAvail.isActive;
+              return (
+                <article
+                  key={item.id}
+                  className={`flex flex-col rounded-2xl overflow-hidden border transition-all ${
+                    promoAvail.isActive
+                      ? 'bg-surface-container-lowest border-outline-variant/30 shadow-[0_2px_10px_rgba(23,17,16,0.05)] hover:shadow-[0_4px_16px_rgba(23,17,16,0.09)]'
+                      : 'bg-surface-container-low border-outline-variant/30 opacity-85 shadow-xs'
+                  }`}
+                >
+                  <div className="relative w-full h-44 sm:h-48 bg-surface-container">
+                    <ResilientImage
+                      src={item.image}
+                      alt={item.name}
+                      className={`w-full h-full object-cover ${
+                        !promoAvail.isActive ? 'grayscale-[60%] opacity-80' : ''
+                      }`}
+                      fallbackLabel={item.name}
+                    />
+                    {item.badge && (
+                      <div className="absolute top-3 left-3 bg-charcoal-black/85 backdrop-blur-sm text-warm-cream px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 shadow-sm">
+                        {idx % 3 === 0 && <Star className="w-3 h-3 text-roast-amber" />}
+                        {idx % 3 === 1 && <Zap className="w-3 h-3 text-roast-amber" />}
+                        {idx % 3 === 2 && <Calendar className="w-3 h-3 text-roast-amber" />}
+                        <span>{item.badge}</span>
+                      </div>
+                    )}
+                    <div
+                      className={`absolute bottom-3 right-3 bg-surface-container-lowest/95 font-headline text-[20px] sm:text-[22px] font-extrabold px-3 py-0.5 rounded-full shadow-md border border-outline-variant/30 flex items-center tabular-nums ${
+                        promoAvail.isActive ? 'text-flame-red' : 'text-on-surface-variant'
                       }`}
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>{openStatus.isOpen ? 'Agregar' : 'Cerrado'}</span>
-                    </button>
+                      ${item.price}
+                    </div>
                   </div>
-                </div>
-              </article>
-            ))}
+
+                  <div className="p-3.5 sm:p-4 flex flex-col flex-1 justify-between">
+                    <div>
+                      <h3 className="font-headline text-base sm:text-lg text-charcoal-black font-bold leading-snug">
+                        {item.name}
+                      </h3>
+                      <p className="text-[13px] text-on-surface-variant mt-1.5 leading-relaxed">
+                        {item.shortDesc}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between mt-3.5 pt-3 border-t border-outline-variant/20 gap-2">
+                      <span
+                        className={`text-xs font-semibold ${
+                          promoAvail.isActive ? 'text-on-surface-variant' : 'text-flame-red font-bold'
+                        }`}
+                      >
+                        {promoAvail.isActive ? 'Promoción vigente' : 'Solo disponible los miércoles'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!canOrderPromo}
+                        onClick={() =>
+                          onAddToCart({
+                            id: item.id,
+                            name: item.name,
+                            description: item.shortDesc,
+                            price: item.price,
+                            image: item.image,
+                            badge: item.badge,
+                          })
+                        }
+                        className={`min-h-[44px] px-4 py-2 rounded-full text-sm font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                          canOrderPromo
+                            ? 'bg-flame-red text-on-primary hover:bg-primary shadow-[0_2px_8px_rgba(193,18,31,0.25)] active:scale-95 cursor-pointer'
+                            : 'bg-surface-container-high text-on-surface-variant opacity-70 cursor-not-allowed'
+                        }`}
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>
+                          {!promoAvail.isActive
+                            ? 'Solo miércoles'
+                            : openStatus.isOpen
+                            ? 'Agregar'
+                            : 'Cerrado'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
