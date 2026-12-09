@@ -1,0 +1,6 @@
+{
+  "name": "Pollos Tavos",
+  "description": "Auténticos pollos asados y carne asada al carbón en Guadalupe, N.L. Consulta nuestro menú, promociones y realiza tu pedido directo por WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

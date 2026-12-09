@@ -1,0 +1,398 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_CATALOG_DATA,
+  parseSheetTablesToCatalog,
+} from '../src/data/menuData.ts';
+import type { RawSheetTables } from '../src/data/menuData.ts';
+import type { DynamicCatalogData } from '../src/types.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const LOCAL_DATA_DIR = path.resolve(__dirname, '..', '.data');
+const LOCAL_STATE_FILE = path.join(LOCAL_DATA_DIR, 'sheet-state.json');
+const TMP_STATE_FILE = path.join(os.tmpdir(), 'pollos-tavos-sheet-state.json');
+
+const FIREBASE_CONFIG_PATH = path.resolve(
+  __dirname,
+  '..',
+  'firebase-applet-config.json'
+);
+
+function getFirebaseApiKey(): string {
+  try {
+    const raw = fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as { apiKey?: string };
+    return parsed.apiKey || '';
+  } catch {
+    return '';
+  }
+}
+
+export interface PersistedSheetState {
+  spreadsheetId: string | null;
+  spreadsheetUrl: string | null;
+  claimedAdminEmail: string | null;
+  cachedCatalog: DynamicCatalogData | null;
+  updatedAt: string | null;
+}
+
+export function readState(): PersistedSheetState {
+  for (const candidate of [LOCAL_STATE_FILE, TMP_STATE_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<PersistedSheetState>;
+        return {
+          spreadsheetId: parsed.spreadsheetId ?? null,
+          spreadsheetUrl: parsed.spreadsheetUrl ?? null,
+          claimedAdminEmail: parsed.claimedAdminEmail ?? null,
+          cachedCatalog: parsed.cachedCatalog ?? null,
+          updatedAt: parsed.updatedAt ?? null,
+        };
+      }
+    } catch {
+      // Try next path
+    }
+  }
+  return {
+    spreadsheetId: null,
+    spreadsheetUrl: null,
+    claimedAdminEmail: null,
+    cachedCatalog: null,
+    updatedAt: null,
+  };
+}
+
+export function writeState(next: PersistedSheetState) {
+  const serialized = JSON.stringify(next, null, 2);
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_STATE_FILE, serialized, 'utf-8');
+    return;
+  } catch {
+    // Vercel /var/task is read-only; fall back to /tmp
+  }
+  try {
+    fs.writeFileSync(TMP_STATE_FILE, serialized, 'utf-8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function getActiveSpreadsheetId(state: PersistedSheetState): string | null {
+  const envId = (process.env.GOOGLE_SHEET_ID || '').trim();
+  if (/^[a-zA-Z0-9-_]{20,120}$/.test(envId)) {
+    return envId;
+  }
+  if (state.spreadsheetId && /^[a-zA-Z0-9-_]{20,120}$/.test(state.spreadsheetId)) {
+    return state.spreadsheetId;
+  }
+  return null;
+}
+
+export function getActiveSpreadsheetUrl(
+  spreadsheetId: string | null,
+  state: PersistedSheetState
+): string | null {
+  if (!spreadsheetId) return null;
+  if (
+    state.spreadsheetUrl &&
+    state.spreadsheetUrl.startsWith('https://docs.google.com/spreadsheets/') &&
+    state.spreadsheetUrl.includes(`/d/${spreadsheetId}`)
+  ) {
+    return state.spreadsheetUrl;
+  }
+  return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+}
+
+// Strip private spreadsheet identifiers before returning catalog to customers
+export function sanitizePublicCatalog(
+  catalog: DynamicCatalogData
+): DynamicCatalogData {
+  return {
+    ...catalog,
+    storeInfo: {
+      ...catalog.storeInfo,
+      mascotUrl: DEFAULT_CATALOG_DATA.storeInfo.mascotUrl,
+      grillHeroUrl: DEFAULT_CATALOG_DATA.storeInfo.grillHeroUrl,
+    },
+    spreadsheetId: null,
+    spreadsheetUrl: null,
+  };
+}
+
+const SHEET_TABS = [
+  'Promociones',
+  'Paquetes',
+  'Menu',
+  'Complementos',
+  'Horario',
+] as const;
+
+let memoryCache: {
+  spreadsheetId: string;
+  fetchedAt: number;
+  data: DynamicCatalogData;
+} | null = null;
+
+const CACHE_TTL_MS = 5000;
+
+export function clearMenuCache() {
+  memoryCache = null;
+}
+
+async function fetchPublicGoogleSheetTab(
+  spreadsheetId: string,
+  tabName: string
+): Promise<string[][] | null> {
+  if (!/^[a-zA-Z0-9-_]{20,120}$/.test(spreadsheetId)) {
+    return null;
+  }
+
+  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+    spreadsheetId
+  )}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(tabName)}`;
+
+  const res = await fetch(url, {
+    headers: { Accept: 'application/json, text/plain' },
+  });
+
+  if (!res.ok) return null;
+  const text = await res.text();
+
+  const match = text.match(
+    /google\.visualization\.Query\.setResponse\(([\s\S]*)\);?\s*$/
+  );
+  if (!match?.[1]) return null;
+
+  const payload = JSON.parse(match[1]) as {
+    status?: string;
+    table?: {
+      cols?: Array<{ label?: string }>;
+      rows?: Array<{ c?: Array<{ v?: unknown } | null> }>;
+    };
+  };
+
+  if (payload.status === 'error' || !payload.table) return null;
+
+  const cols = (payload.table.cols || []).map((c) => String(c.label ?? ''));
+  const rows = (payload.table.rows || []).map((row) =>
+    (row.c || []).map((cell) => {
+      if (!cell || cell.v === null || cell.v === undefined) return '';
+      return String(cell.v);
+    })
+  );
+
+  const hasColLabels = cols.some((c) => c.trim().length > 0);
+  return hasColLabels ? [cols, ...rows] : rows;
+}
+
+export async function fetchPublicSpreadsheetCatalog(
+  spreadsheetId: string,
+  spreadsheetUrl?: string | null
+): Promise<DynamicCatalogData | null> {
+  const results = await Promise.all(
+    SHEET_TABS.map(async (tab) => {
+      try {
+        const rows = await fetchPublicGoogleSheetTab(spreadsheetId, tab);
+        return [tab, rows] as const;
+      } catch {
+        return [tab, null] as const;
+      }
+    })
+  );
+
+  const tables: RawSheetTables = {};
+  let validTabs = 0;
+  for (const [tab, rows] of results) {
+    if (rows && rows.length > 0) {
+      tables[tab] = rows;
+      validTabs++;
+    }
+  }
+
+  if (validTabs === 0) return null;
+
+  return parseSheetTablesToCatalog(tables, spreadsheetId, spreadsheetUrl);
+}
+
+export async function getPublicMenuData(
+  forceRefresh = false
+): Promise<DynamicCatalogData> {
+  const state = readState();
+  const targetSheetId = getActiveSpreadsheetId(state);
+
+  if (!targetSheetId) {
+    return sanitizePublicCatalog(DEFAULT_CATALOG_DATA);
+  }
+
+  if (
+    !forceRefresh &&
+    memoryCache &&
+    memoryCache.spreadsheetId === targetSheetId &&
+    Date.now() - memoryCache.fetchedAt < CACHE_TTL_MS
+  ) {
+    return sanitizePublicCatalog(memoryCache.data);
+  }
+
+  try {
+    const liveCatalog = await fetchPublicSpreadsheetCatalog(
+      targetSheetId,
+      getActiveSpreadsheetUrl(targetSheetId, state)
+    );
+    if (liveCatalog) {
+      memoryCache = {
+        spreadsheetId: targetSheetId,
+        fetchedAt: Date.now(),
+        data: liveCatalog,
+      };
+      writeState({
+        ...state,
+        spreadsheetId: targetSheetId,
+        spreadsheetUrl:
+          liveCatalog.spreadsheetUrl ?? state.spreadsheetUrl,
+        cachedCatalog: liveCatalog,
+        updatedAt: new Date().toISOString(),
+      });
+      return sanitizePublicCatalog(liveCatalog);
+    }
+  } catch {
+    // Fall back to saved OAuth snapshot if sheet is private
+  }
+
+  if (state.cachedCatalog) {
+    return sanitizePublicCatalog(state.cachedCatalog);
+  }
+
+  return sanitizePublicCatalog({
+    ...DEFAULT_CATALOG_DATA,
+    source: 'sheets',
+  });
+}
+
+export interface AdminVerifyResult {
+  ok: boolean;
+  status: number;
+  email?: string;
+  needsClaim?: boolean;
+  error?: string;
+}
+
+export async function verifyFirebaseAdminToken(
+  authHeader: string | undefined,
+  options?: { allowClaim?: boolean }
+): Promise<AdminVerifyResult> {
+  const token = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Autenticación requerida. Inicia sesión con Google.',
+    };
+  }
+
+  const apiKey = getFirebaseApiKey();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 500,
+      error: 'Configuración de autenticación incompleta en el servidor.',
+    };
+  }
+
+  let verifiedEmail = '';
+  let emailVerified = false;
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: token }),
+      }
+    );
+
+    if (!lookupRes.ok) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Sesión inválida o expirada. Vuelve a iniciar sesión.',
+      };
+    }
+
+    const data = (await lookupRes.json()) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const userRecord = data.users?.[0];
+    verifiedEmail = (userRecord?.email || '').trim().toLowerCase();
+    emailVerified = Boolean(userRecord?.emailVerified);
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      error: 'No se pudo validar tu sesión con Google.',
+    };
+  }
+
+  if (!verifiedEmail || !emailVerified) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Tu cuenta de Google requiere correo verificado.',
+    };
+  }
+
+  const envAdmin = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const state = readState();
+  const claimedAdmin = (state.claimedAdminEmail || '').trim().toLowerCase();
+
+  if (envAdmin) {
+    if (verifiedEmail !== envAdmin) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Acceso denegado: esta cuenta no tiene permisos de administrador.',
+      };
+    }
+    return { ok: true, status: 200, email: verifiedEmail };
+  }
+
+  if (claimedAdmin) {
+    if (verifiedEmail !== claimedAdmin) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Acceso denegado: esta cuenta no es la administradora registrada.',
+      };
+    }
+    return { ok: true, status: 200, email: verifiedEmail };
+  }
+
+  if (options?.allowClaim) {
+    writeState({
+      ...state,
+      claimedAdminEmail: verifiedEmail,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true, status: 200, email: verifiedEmail };
+  }
+
+  return {
+    ok: false,
+    status: 403,
+    needsClaim: true,
+    email: verifiedEmail,
+    error: 'Aún no se ha reclamado el acceso de administrador en este servidor.',
+  };
+}
