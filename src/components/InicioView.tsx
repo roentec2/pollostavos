@@ -44,9 +44,9 @@ export function InicioView({
   return (
     <div className="flex flex-col w-full space-y-4 sm:space-y-5">
       {/* Top Hero Area: Foto de parrilla primero en móvil, bienvenida al lado en desktop */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 lg:gap-5 items-stretch">
         {/* Hero Visual de la Gran Parrilla */}
-        <section className="order-1 lg:order-2 lg:col-span-7 relative w-full rounded-2xl overflow-hidden shadow-[0_4px_18px_rgba(23,17,16,0.12)] bg-charcoal-black min-h-[224px] sm:min-h-[264px]">
+        <section className="order-1 lg:order-2 lg:col-span-7 relative w-full rounded-2xl overflow-hidden shadow-[0_4px_18px_rgba(23,17,16,0.12)] bg-charcoal-black min-h-[224px] sm:min-h-[264px] lg:min-h-0 lg:h-[340px] xl:h-[368px]">
           <ResilientImage
             src={storeInfo.grillHeroUrl}
             alt="Tabla con pollo asado al carbón, carne asada, salchichas, cebolla, chiles toreados y totopos"
@@ -56,9 +56,9 @@ export function InicioView({
           <div className="absolute inset-0 bg-gradient-to-t from-charcoal-black/95 via-charcoal-black/35 to-transparent" />
 
           {/* Mensaje principal en la base del Hero */}
-          <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:bottom-5 sm:left-5 sm:right-5 flex items-end justify-between gap-3">
+          <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:bottom-5 sm:left-5 sm:right-5 lg:bottom-6 lg:left-6 lg:right-6 flex items-end justify-between gap-3">
             <div className="text-surface-container-lowest max-w-[94%] sm:max-w-[78%]">
-              <h2 className="font-headline text-[24px] sm:text-[30px] lg:text-[32px] text-surface-container-lowest font-extrabold leading-[1.15] text-balance drop-shadow-md">
+              <h2 className="font-headline text-[24px] sm:text-[30px] lg:text-[32px] xl:text-[34px] text-surface-container-lowest font-extrabold leading-[1.15] text-balance drop-shadow-md">
                 ¡El Mejor Pollo Asado de la Zona!
               </h2>
             </div>
@@ -70,17 +70,17 @@ export function InicioView({
         </section>
 
         {/* Tarjeta de Bienvenida, Mascota y Ubicación con Mapa */}
-        <section className="order-2 lg:order-1 lg:col-span-5 relative overflow-hidden rounded-2xl bg-warm-creamy-surface p-4 sm:p-5 border border-outline-variant/35 shadow-[0_2px_10px_rgba(23,17,16,0.04)] flex items-center justify-between gap-3">
+        <section className="order-2 lg:order-1 lg:col-span-5 relative overflow-hidden rounded-2xl bg-warm-creamy-surface p-4 sm:p-5 lg:p-6 border border-outline-variant/35 shadow-[0_2px_10px_rgba(23,17,16,0.04)] flex items-center justify-between gap-3 lg:gap-4 lg:h-[340px] xl:h-[368px]">
           <div className="flex flex-col z-10 flex-1 min-w-0 justify-between h-full">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-roast-amber text-xs font-bold mb-1">
+              <div className="inline-flex items-center gap-1.5 text-roast-amber text-xs font-bold mb-1 lg:mb-1.5">
                 <Star className="w-3.5 h-3.5 fill-roast-amber/20 flex-shrink-0" />
                 <span>{storeInfo.since}</span>
               </div>
-              <h1 className="font-headline text-[22px] sm:text-[28px] text-charcoal-black font-extrabold leading-tight text-balance">
+              <h1 className="font-headline text-[22px] sm:text-[28px] lg:text-[30px] xl:text-[34px] text-charcoal-black font-extrabold leading-tight lg:leading-[1.1] text-balance">
                 ¡Ricos y Sabrosos!
               </h1>
-              <p className="text-[13px] sm:text-[14px] text-on-surface-variant font-medium mt-1 leading-snug">
+              <p className="text-[13px] sm:text-[14px] lg:text-[15px] text-on-surface-variant font-medium mt-1 lg:mt-2 leading-snug">
                 El auténtico sazón a la parrilla.
               </p>
             </div>
@@ -89,7 +89,7 @@ export function InicioView({
               href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2.5 pt-2 border-t border-outline-variant/25 flex items-start gap-1.5 text-[12px] text-charcoal-black hover:text-flame-red font-semibold leading-snug group transition-colors"
+              className="mt-2.5 pt-2 lg:pt-3 border-t border-outline-variant/25 flex items-start gap-1.5 text-[12px] lg:text-[12.5px] text-charcoal-black hover:text-flame-red font-semibold leading-snug group transition-colors"
             >
               <MapPin className="w-3.5 h-3.5 text-flame-red flex-shrink-0 mt-0.5" />
               <span className="flex-1">
@@ -101,7 +101,7 @@ export function InicioView({
               </span>
             </a>
           </div>
-          <div className="relative flex-shrink-0 w-24 h-28 sm:w-32 sm:h-36 lg:w-36 lg:h-40 flex items-center justify-center">
+          <div className="relative flex-shrink-0 w-24 h-28 sm:w-32 sm:h-36 lg:w-40 lg:h-48 xl:w-44 xl:h-52 flex items-center justify-center">
             <div className="absolute inset-2 bg-secondary-fixed/60 rounded-full blur-md" />
             <ResilientImage
               src={storeInfo.mascotUrl}
@@ -116,7 +116,7 @@ export function InicioView({
       {/* Aviso de Horario Abierto / Cerrado */}
       <div
         role="status"
-        className={`rounded-2xl px-4 py-3 border flex items-center justify-between gap-3 shadow-[0_1px_6px_rgba(23,17,16,0.04)] ${
+        className={`rounded-2xl px-4 py-3 lg:px-5 lg:py-2.5 border flex items-center justify-between gap-3 shadow-[0_1px_6px_rgba(23,17,16,0.04)] ${
           openStatus.isOpen
             ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
             : 'bg-error-container border-error/25 text-on-error-container'
@@ -128,13 +128,16 @@ export function InicioView({
           ) : (
             <Clock className="w-5 h-5 text-flame-red flex-shrink-0" />
           )}
-          <div className="flex flex-col min-w-0">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:gap-2 min-w-0">
             {openStatus.isOpen ? (
               <>
                 <span className="text-xs sm:text-sm font-extrabold leading-tight">
                   ¡Abierto ahora! Estamos tomando pedidos
                 </span>
-                <span className="text-[11px] sm:text-xs font-medium opacity-90 leading-snug mt-0.5">
+                <span className="hidden lg:inline text-emerald-700/50" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-[11px] sm:text-xs font-medium opacity-90 leading-snug mt-0.5 lg:mt-0">
                   {openStatus.detail}
                 </span>
               </>
@@ -156,79 +159,82 @@ export function InicioView({
         </span>
       </div>
 
-      {/* Franja compacta de Horario · Teléfono · Reparto */}
-      <section
-        aria-label="Información rápida de servicio"
-        className="rounded-2xl bg-surface-container-lowest p-2 sm:p-3 border border-outline-variant/30 shadow-[0_1px_6px_rgba(23,17,16,0.04)]"
-      >
-        <div className="grid grid-cols-3 divide-x divide-outline-variant/25">
-          {/* Horario */}
-          <div className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 min-w-0">
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
-              <Clock className="w-3.5 h-3.5 text-roast-amber flex-shrink-0" />
-              <span>Horario</span>
+      {/* Franja rápida + Botón principal (en fila en laptop, apilados en móvil) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Franja compacta de Horario · Teléfono · Reparto */}
+        <section
+          aria-label="Información rápida de servicio"
+          className="lg:col-span-7 rounded-2xl bg-surface-container-lowest p-2 sm:p-3 border border-outline-variant/30 shadow-[0_1px_6px_rgba(23,17,16,0.04)] flex items-center"
+        >
+          <div className="grid grid-cols-3 divide-x divide-outline-variant/25 w-full">
+            {/* Horario */}
+            <div className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 min-w-0">
+              <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
+                <Clock className="w-3.5 h-3.5 text-roast-amber flex-shrink-0" />
+                <span>Horario</span>
+              </div>
+              <span className="text-[12px] sm:text-sm text-charcoal-black font-extrabold leading-tight mt-0.5 tabular-nums whitespace-nowrap">
+                {storeInfo.hoursShort}
+              </span>
+              <span
+                className={`text-[10px] sm:text-[11px] font-bold mt-0.5 whitespace-nowrap ${
+                  openStatus.isOpen ? 'text-emerald-700' : 'text-flame-red'
+                }`}
+              >
+                {openStatus.isOpen ? 'Abierto' : 'Cerrado'}
+              </span>
             </div>
-            <span className="text-[12px] sm:text-sm text-charcoal-black font-extrabold leading-tight mt-0.5 tabular-nums whitespace-nowrap">
-              {storeInfo.hoursShort}
-            </span>
-            <span
-              className={`text-[10px] sm:text-[11px] font-bold mt-0.5 whitespace-nowrap ${
-                openStatus.isOpen ? 'text-emerald-700' : 'text-flame-red'
-              }`}
-            >
-              {openStatus.isOpen ? 'Abierto' : 'Cerrado'}
-            </span>
-          </div>
 
-          {/* Pedidos Teléfono / Ir al Menú */}
+            {/* Pedidos Teléfono / Ir al Menú */}
+            <button
+              type="button"
+              onClick={() => onNavigate('menu-catalogo')}
+              className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 hover:bg-warm-creamy-surface/70 rounded-lg active:scale-95 transition-all min-w-0 min-h-[56px] cursor-pointer"
+            >
+              <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
+                <PhoneCall className="w-3.5 h-3.5 text-flame-red flex-shrink-0" />
+                <span>Pedidos</span>
+              </div>
+              <span className="text-[12px] sm:text-sm text-flame-red font-extrabold leading-tight mt-0.5 tabular-nums whitespace-nowrap">
+                {storeInfo.phoneDisplay}
+              </span>
+              <span className="text-[10px] sm:text-[11px] text-on-surface-variant font-semibold mt-0.5 whitespace-nowrap">
+                Ver menú
+              </span>
+            </button>
+
+            {/* Domicilio Express */}
+            <div className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 min-w-0">
+              <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
+                <Bike className="w-3.5 h-3.5 text-roast-amber flex-shrink-0" />
+                <span>Reparto</span>
+              </div>
+              <span className="text-[12px] sm:text-sm text-charcoal-black font-extrabold leading-tight mt-0.5 whitespace-nowrap">
+                Domicilio
+              </span>
+              <span className="text-[10px] sm:text-[11px] text-roast-amber font-bold mt-0.5 whitespace-nowrap">
+                {storeInfo.deliveryHours} · +${storeInfo.deliveryFee}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Botón Principal de Acción Destacado */}
+        <div className="w-full lg:col-span-5 flex">
           <button
             type="button"
             onClick={() => onNavigate('menu-catalogo')}
-            className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 hover:bg-warm-creamy-surface/70 rounded-lg active:scale-95 transition-all min-w-0 min-h-[56px] cursor-pointer"
+            className="w-full min-h-[48px] sm:min-h-[52px] lg:h-full bg-flame-red hover:bg-primary text-on-primary py-3 px-4 lg:px-5 rounded-full lg:rounded-2xl text-[15px] sm:text-base lg:text-[15px] xl:text-base font-extrabold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(193,18,31,0.28)] active:scale-[0.98] transition-all cursor-pointer"
           >
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
-              <PhoneCall className="w-3.5 h-3.5 text-flame-red flex-shrink-0" />
-              <span>Pedidos</span>
-            </div>
-            <span className="text-[12px] sm:text-sm text-flame-red font-extrabold leading-tight mt-0.5 tabular-nums whitespace-nowrap">
-              {storeInfo.phoneDisplay}
+            <UtensilsCrossed className="w-5 h-5 flex-shrink-0" />
+            <span className="whitespace-nowrap">
+              {openStatus.isOpen
+                ? 'Ver Menú Completo y Ordenar'
+                : 'Ver Menú (Cerrado)'}
             </span>
-            <span className="text-[10px] sm:text-[11px] text-on-surface-variant font-semibold mt-0.5 whitespace-nowrap">
-              Ver menú
-            </span>
+            <ArrowRight className="w-5 h-5 flex-shrink-0" />
           </button>
-
-          {/* Domicilio Express */}
-          <div className="flex flex-col items-center justify-center text-center px-1.5 sm:px-3 py-1.5 min-w-0">
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs text-on-surface-variant font-semibold">
-              <Bike className="w-3.5 h-3.5 text-roast-amber flex-shrink-0" />
-              <span>Reparto</span>
-            </div>
-            <span className="text-[12px] sm:text-sm text-charcoal-black font-extrabold leading-tight mt-0.5 whitespace-nowrap">
-              Domicilio
-            </span>
-            <span className="text-[10px] sm:text-[11px] text-roast-amber font-bold mt-0.5 whitespace-nowrap">
-              {storeInfo.deliveryHours} · +${storeInfo.deliveryFee}
-            </span>
-          </div>
         </div>
-      </section>
-
-      {/* Botón Principal de Acción Destacado */}
-      <div className="w-full">
-        <button
-          type="button"
-          onClick={() => onNavigate('menu-catalogo')}
-          className="w-full min-h-[48px] sm:min-h-[52px] bg-flame-red hover:bg-primary text-on-primary py-3 px-4 rounded-full text-[15px] sm:text-base font-extrabold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(193,18,31,0.28)] active:scale-[0.98] transition-all cursor-pointer"
-        >
-          <UtensilsCrossed className="w-5 h-5 flex-shrink-0" />
-          <span className="whitespace-nowrap">
-            {openStatus.isOpen
-              ? 'Ver Menú Completo y Ordenar'
-              : 'Ver Menú (Cerrado)'}
-          </span>
-          <ArrowRight className="w-5 h-5 flex-shrink-0" />
-        </button>
       </div>
 
       {/* Sección: Promociones Tavos */}
@@ -236,7 +242,7 @@ export function InicioView({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Flame className="w-5 h-5 sm:w-6 sm:h-6 text-roast-amber" />
-            <h2 className="font-headline text-xl text-charcoal-black font-extrabold">
+            <h2 className="font-headline text-xl lg:text-[22px] text-charcoal-black font-extrabold">
               Promociones Tavos
             </h2>
           </div>
@@ -246,15 +252,15 @@ export function InicioView({
         </div>
 
         {/* Aviso destacado de guarniciones incluidas */}
-        <div className="bg-warm-creamy-surface border border-outline-variant/45 rounded-2xl p-3.5 shadow-[0_1px_6px_rgba(23,17,16,0.03)] flex items-start gap-3">
-          <div className="w-9 h-9 rounded-full bg-roast-amber/15 text-roast-amber flex items-center justify-center flex-shrink-0 mt-0.5">
+        <div className="bg-warm-creamy-surface border border-outline-variant/45 rounded-2xl p-3.5 lg:px-4 lg:py-3 shadow-[0_1px_6px_rgba(23,17,16,0.03)] flex items-start lg:items-center gap-3">
+          <div className="w-9 h-9 rounded-full bg-roast-amber/15 text-roast-amber flex items-center justify-center flex-shrink-0 mt-0.5 lg:mt-0">
             <BadgeCheck className="w-5 h-5" />
           </div>
-          <div className="flex flex-col min-w-0">
-            <span className="text-[13px] text-roast-amber font-extrabold">
+          <div className="flex flex-col lg:flex-row lg:items-baseline lg:gap-1.5 min-w-0">
+            <span className="text-[13px] text-roast-amber font-extrabold whitespace-nowrap">
               ¡Todas las promociones incluyen!
             </span>
-            <p className="text-[13px] leading-snug text-charcoal-black font-semibold mt-0.5">
+            <p className="text-[13px] leading-snug text-charcoal-black font-semibold mt-0.5 lg:mt-0">
               {storeInfo.promoNotice}
             </p>
           </div>
@@ -262,7 +268,11 @@ export function InicioView({
 
         {/* Grid de Promociones del Menú */}
         {promoItems.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div
+            className={`grid grid-cols-1 md:grid-cols-2 ${
+              promoItems.length === 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-3'
+            } gap-4`}
+          >
             {promoItems.map((item, idx) => {
               const promoAvail = getPromoAvailability(item, now);
               const canOrderPromo = openStatus.isOpen && promoAvail.isActive;

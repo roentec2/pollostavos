@@ -212,7 +212,7 @@ export function OrderView({
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-12 px-4 text-center max-w-md mx-auto">
+      <div className="flex flex-col items-center justify-center py-12 lg:py-20 px-4 text-center max-w-md mx-auto">
         <div className="w-16 h-16 rounded-full bg-secondary-fixed text-secondary flex items-center justify-center mb-4 shadow-sm">
           <ShoppingBag className="w-8 h-8" />
         </div>
@@ -379,7 +379,7 @@ export function OrderView({
         </div>
 
         {/* Right Column: Delivery, Payment, Summary & WhatsApp CTA */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <div className="lg:col-span-5 flex flex-col gap-4 lg:sticky lg:top-20">
           {/* Delivery Type Selector & Form */}
           <div className="w-full bg-warm-creamy-surface rounded-xl p-4 border border-outline-variant/25 shadow-[0_2px_10px_rgba(23,17,16,0.06)] flex flex-col gap-3">
             <div>
