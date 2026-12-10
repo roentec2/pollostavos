@@ -1,7 +1,9 @@
 import { DEFAULT_CATALOG_DATA } from '../src/data/menuData.ts';
 import type { DynamicCatalogData } from '../src/types.ts';
 import {
+  applyServerPhotoOverrides,
   clearMenuCache,
+  ensurePhotosHydrated,
   fetchPublicSpreadsheetCatalog,
   readState,
   sanitizePublicCatalog,
@@ -103,6 +105,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     };
   }
 
+  await ensurePhotosHydrated();
   clearMenuCache();
   const state = readState();
   writeState({
@@ -117,11 +120,13 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     ok: true,
     spreadsheetId,
     spreadsheetUrl,
-    catalog: nextCatalog ?? {
-      ...DEFAULT_CATALOG_DATA,
-      source: 'sheets' as const,
-      spreadsheetId,
-      spreadsheetUrl,
-    },
+    catalog: applyServerPhotoOverrides(
+      nextCatalog ?? {
+        ...DEFAULT_CATALOG_DATA,
+        source: 'sheets' as const,
+        spreadsheetId,
+        spreadsheetUrl,
+      }
+    ),
   });
 }

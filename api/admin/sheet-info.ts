@@ -2,6 +2,8 @@ import {
   DEFAULT_CATALOG_DATA,
 } from '../../src/data/menuData.ts';
 import {
+  applyServerPhotoOverrides,
+  ensurePhotosHydrated,
   fetchPublicSpreadsheetCatalog,
   getActiveSpreadsheetId,
   getActiveSpreadsheetUrl,
@@ -34,6 +36,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       res.status(claimResult.status).json({ error: claimResult.error });
       return;
     }
+    const photosState = await ensurePhotosHydrated();
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -44,7 +47,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       spreadsheetUrl,
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
-      catalog: state.cachedCatalog || DEFAULT_CATALOG_DATA,
+      customSlots: Object.keys(photosState.photos),
+      catalog: applyServerPhotoOverrides(
+        state.cachedCatalog || DEFAULT_CATALOG_DATA
+      ),
     });
     return;
   }
@@ -63,6 +69,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
+  const photosState = await ensurePhotosHydrated();
   const state = readState();
   const spreadsheetId = getActiveSpreadsheetId(state);
   const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -87,10 +94,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     spreadsheetUrl,
     envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
     envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
-    catalog: {
+    customSlots: Object.keys(photosState.photos),
+    catalog: applyServerPhotoOverrides({
       ...catalog,
       spreadsheetId,
       spreadsheetUrl,
-    },
+    }),
   });
 }
