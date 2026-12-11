@@ -12,11 +12,13 @@ import {
   Link2,
   Lock,
   LogOut,
+  Power,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
   Upload,
+  Wrench,
 } from 'lucide-react';
 import {
   createPollosTavosSpreadsheet,
@@ -30,9 +32,11 @@ import {
   logout,
 } from '../lib/firebaseAuth';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
   deleteSheetConfigFromFirestore,
   deleteSitePhotoFromFirestore,
   fetchPrivateSheetConfigFromFirestore,
+  saveMaintenanceToFirestore,
   savePublicCatalogToFirestore,
   saveSheetConfigToFirestore,
   saveSitePhotoToFirestore,
@@ -43,7 +47,7 @@ import {
   type PhotoSection,
   type PhotoSlotDescriptor,
 } from '../lib/photoSlots';
-import { DynamicCatalogData } from '../types';
+import { DynamicCatalogData, type MaintenanceStatus } from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface AdminPageProps {
@@ -69,6 +73,7 @@ interface AdminSheetInfoResponse {
   envSheetConfigured?: boolean;
   envAdminConfigured?: boolean;
   customSlots?: string[];
+  maintenance?: MaintenanceStatus;
   catalog?: DynamicCatalogData;
   needsClaim?: boolean;
   error?: string;
@@ -100,6 +105,14 @@ export function AdminPage({
   const [customSlotKeys, setCustomSlotKeys] = useState<string[]>([]);
   const [activePhotoSection, setActivePhotoSection] = useState<PhotoSection>('inicio');
   const [uploadingSlotKey, setUploadingSlotKey] = useState<string | null>(null);
+
+  const [maintenanceEnabled, setMaintenanceEnabled] = useState<boolean>(
+    Boolean(catalog.maintenance?.enabled)
+  );
+  const [maintenanceMessage, setMaintenanceMessage] = useState<string>(
+    catalog.maintenance?.message || DEFAULT_MAINTENANCE_MESSAGE
+  );
+  const [togglingMaintenance, setTogglingMaintenance] = useState(false);
 
   const [sheetInput, setSheetInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
@@ -150,6 +163,12 @@ export function AdminPage({
         setEnvAdminConfigured(Boolean(data.envAdminConfigured));
         if (Array.isArray(data.customSlots)) {
           setCustomSlotKeys(data.customSlots);
+        }
+        if (data.maintenance) {
+          setMaintenanceEnabled(Boolean(data.maintenance.enabled));
+          setMaintenanceMessage(
+            data.maintenance.message || DEFAULT_MAINTENANCE_MESSAGE
+          );
         }
 
         if (data.spreadsheetId && data.spreadsheetUrl) {
@@ -619,6 +638,77 @@ export function AdminPage({
     }
   };
 
+  const handleSaveMaintenance = async (
+    nextEnabled: boolean,
+    nextMessageOverride?: string
+  ) => {
+    setTogglingMaintenance(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    const finalMessage =
+      (nextMessageOverride ?? maintenanceMessage).trim().slice(0, 240) ||
+      DEFAULT_MAINTENANCE_MESSAGE;
+
+    try {
+      const idToken = await getFirebaseIdToken();
+      if (!idToken) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+
+      const res = await fetch('/api/admin/maintenance', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          enabled: nextEnabled,
+          message: finalMessage,
+        }),
+      });
+
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        maintenance?: MaintenanceStatus;
+        catalog?: DynamicCatalogData;
+      };
+
+      if (!res.ok || !payload.ok) {
+        throw new Error(
+          payload.error || 'No se pudo actualizar el modo mantenimiento.'
+        );
+      }
+
+      setMaintenanceEnabled(nextEnabled);
+      setMaintenanceMessage(finalMessage);
+      if (payload.catalog) {
+        onCatalogUpdated(payload.catalog);
+      }
+
+      try {
+        await saveMaintenanceToFirestore(nextEnabled, finalMessage);
+      } catch {
+        // Non-fatal if secondary admin is not in /admins Firestore registry
+      }
+
+      setStatusMessage(
+        nextEnabled
+          ? 'Modo Mantenimiento ACTIVADO: tus clientes ven el aviso mientras editas el menú.'
+          : 'Modo Mantenimiento DESACTIVADO: la tienda ya está visible al público.'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Error al cambiar el modo mantenimiento.'
+      );
+    } finally {
+      setTogglingMaintenance(false);
+    }
+  };
+
   return (
     <div className="max-w-3xl mx-auto py-4 space-y-5">
       <div className="flex items-center justify-between gap-3">
@@ -781,6 +871,90 @@ export function AdminPage({
                       <span>Abrir mi Hoja de Google Sheets</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
+                  )}
+                </div>
+              </div>
+
+              {/* One-Click Maintenance Mode Control */}
+              <div
+                className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                  maintenanceEnabled
+                    ? 'bg-amber-50 border-roast-amber shadow-xs'
+                    : 'bg-surface-container-lowest border-outline-variant/30'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                        maintenanceEnabled
+                          ? 'bg-roast-amber text-white'
+                          : 'bg-surface-container text-on-surface-variant'
+                      }`}
+                    >
+                      <Wrench className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-extrabold text-charcoal-black">
+                          Modo Mantenimiento / Editando
+                        </h2>
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                            maintenanceEnabled
+                              ? 'bg-flame-red text-white'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {maintenanceEnabled ? 'Activo (Tienda oculta)' : 'Inactivo (Tienda pública)'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
+                        Oculta el menú con un clic mientras haces ajustes; tú puedes seguir entrando a <code>/admin</code>.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={togglingMaintenance || isBusy}
+                    onClick={() => handleSaveMaintenance(!maintenanceEnabled)}
+                    className={`px-4 py-2.5 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap transition-all cursor-pointer disabled:opacity-50 ${
+                      maintenanceEnabled
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-roast-amber hover:bg-flame-red text-white'
+                    }`}
+                  >
+                    <Power className="w-4 h-4" />
+                    <span>
+                      {togglingMaintenance
+                        ? 'Guardando...'
+                        : maintenanceEnabled
+                        ? 'Desactivar y Abrir Tienda'
+                        : 'Activar Modo Mantenimiento'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={maintenanceMessage}
+                    onChange={(e) => setMaintenanceMessage(e.target.value)}
+                    placeholder={DEFAULT_MAINTENANCE_MESSAGE}
+                    aria-label="Mensaje visible en modo mantenimiento"
+                    className="flex-1 px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-xs text-charcoal-black outline-none focus:border-roast-amber"
+                  />
+                  {maintenanceEnabled && (
+                    <button
+                      type="button"
+                      disabled={togglingMaintenance || isBusy}
+                      onClick={() => handleSaveMaintenance(true, maintenanceMessage)}
+                      className="px-3.5 py-2 rounded-lg bg-charcoal-black hover:bg-charcoal-black/90 text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      Guardar mensaje
+                    </button>
                   )}
                 </div>
               </div>

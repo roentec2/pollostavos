@@ -6,7 +6,9 @@ import type { DynamicCatalogData } from './src/types.ts';
 import {
   applyServerPhotoOverrides,
   clearMenuCache,
+  DEFAULT_MAINTENANCE_MESSAGE,
   deleteStoredPhoto,
+  ensureMaintenanceHydrated,
   ensurePhotosHydrated,
   fetchPublicSpreadsheetCatalog,
   getActiveSpreadsheetId,
@@ -15,6 +17,7 @@ import {
   getStoredPhotoBinary,
   readState,
   sanitizePublicCatalog,
+  saveStoredMaintenance,
   saveStoredPhoto,
   verifyFirebaseAdminToken,
   writeState,
@@ -152,6 +155,40 @@ async function startServer() {
     });
   });
 
+  // Protected admin endpoint: get or update maintenance mode
+  app.get('/api/admin/maintenance', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+    const maintenance = await ensureMaintenanceHydrated(true);
+    res.json({ ok: true, maintenance });
+  });
+
+  app.post('/api/admin/maintenance', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+    const body = req.body as { enabled?: unknown; message?: unknown };
+    if (typeof body.enabled !== 'boolean') {
+      res.status(400).json({ error: 'Estado de mantenimiento inválido.' });
+      return;
+    }
+    const rawMsg =
+      typeof body.message === 'string'
+        ? body.message.trim().slice(0, 240)
+        : '';
+    const maintenance = saveStoredMaintenance(
+      body.enabled,
+      rawMsg || DEFAULT_MAINTENANCE_MESSAGE
+    );
+    const catalog = await getPublicMenuData(false);
+    res.json({ ok: true, maintenance, catalog });
+  });
+
   // Protected admin endpoint: requires verified Firebase Admin token
   app.get('/api/admin/sheet-info', async (req, res) => {
     const verify = await verifyFirebaseAdminToken(req.headers.authorization);
@@ -163,7 +200,10 @@ async function startServer() {
       return;
     }
 
-    const photosState = await ensurePhotosHydrated();
+    const [photosState, maintenance] = await Promise.all([
+      ensurePhotosHydrated(),
+      ensureMaintenanceHydrated(true),
+    ]);
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -183,6 +223,7 @@ async function startServer() {
 
     const catalogWithPhotos = applyServerPhotoOverrides({
       ...catalog,
+      maintenance,
       spreadsheetId,
       spreadsheetUrl,
     });
@@ -195,6 +236,7 @@ async function startServer() {
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
       customSlots: Object.keys(photosState.photos),
+      maintenance,
       catalog: catalogWithPhotos,
     });
   });
@@ -210,7 +252,10 @@ async function startServer() {
       return;
     }
 
-    const photosState = await ensurePhotosHydrated();
+    const [photosState, maintenance] = await Promise.all([
+      ensurePhotosHydrated(),
+      ensureMaintenanceHydrated(true),
+    ]);
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -222,9 +267,11 @@ async function startServer() {
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
       customSlots: Object.keys(photosState.photos),
-      catalog: applyServerPhotoOverrides(
-        state.cachedCatalog || DEFAULT_CATALOG_DATA
-      ),
+      maintenance,
+      catalog: applyServerPhotoOverrides({
+        ...(state.cachedCatalog || DEFAULT_CATALOG_DATA),
+        maintenance,
+      }),
     });
   });
 

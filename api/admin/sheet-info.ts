@@ -3,6 +3,7 @@ import {
 } from '../../src/data/menuData.ts';
 import {
   applyServerPhotoOverrides,
+  ensureMaintenanceHydrated,
   ensurePhotosHydrated,
   fetchPublicSpreadsheetCatalog,
   getActiveSpreadsheetId,
@@ -36,7 +37,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       res.status(claimResult.status).json({ error: claimResult.error });
       return;
     }
-    const photosState = await ensurePhotosHydrated();
+    const [photosState, maintenance] = await Promise.all([
+      ensurePhotosHydrated(),
+      ensureMaintenanceHydrated(true),
+    ]);
     const state = readState();
     const spreadsheetId = getActiveSpreadsheetId(state);
     const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -48,9 +52,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
       envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
       customSlots: Object.keys(photosState.photos),
-      catalog: applyServerPhotoOverrides(
-        state.cachedCatalog || DEFAULT_CATALOG_DATA
-      ),
+      maintenance,
+      catalog: applyServerPhotoOverrides({
+        ...(state.cachedCatalog || DEFAULT_CATALOG_DATA),
+        maintenance,
+      }),
     });
     return;
   }
@@ -69,7 +75,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const photosState = await ensurePhotosHydrated();
+  const [photosState, maintenance] = await Promise.all([
+    ensurePhotosHydrated(),
+    ensureMaintenanceHydrated(true),
+  ]);
   const state = readState();
   const spreadsheetId = getActiveSpreadsheetId(state);
   const spreadsheetUrl = getActiveSpreadsheetUrl(spreadsheetId, state);
@@ -95,8 +104,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     envSheetConfigured: Boolean(process.env.GOOGLE_SHEET_ID),
     envAdminConfigured: Boolean(process.env.ADMIN_EMAIL),
     customSlots: Object.keys(photosState.photos),
+    maintenance,
     catalog: applyServerPhotoOverrides({
       ...catalog,
+      maintenance,
       spreadsheetId,
       spreadsheetUrl,
     }),

@@ -8,6 +8,7 @@
 5. **Temporal & Authorship Integrity:** `createdAt` and `updatedAt` MUST equal `request.time`; `createdAt` is immutable on update; `updatedByUid` / `addedByUid` MUST match `request.auth.uid`.
 6. **Path Variable & Payload Bounds:** Document IDs MUST match `^[a-zA-Z0-9_\-]+$` with length `<= 128`. All strings enforce `.size()` bounds, all catalog lists are bounded (`<= 50`), `sitePhotoManifest` `activeSlots` is bounded (`<= 40`), `sitePhotos` `imageData` is bounded (`<= 300000`) and restricted to base64 webp/jpeg/png data URIs, and `list` queries are disabled (`allow list: if false`).
 7. **Admin-Only Photo Mutations:** Only verified admins (`isAdmin()`) may create, update, or delete `/sitePhotos/{slotId}` and `/sitePhotoManifest/{manifestId}` documents; public `get` is allowed without exposing admin PII beyond `updatedByUid` (no email).
+8. **Admin-Only Maintenance Toggle:** Only verified admins (`isAdmin()`) may create, update, or delete `/siteStatus/maintenance`; public `get` is restricted strictly to `statusId == 'maintenance'` with `list` disabled, `enabled` typed as `bool`, and `message` bounded (`1..240` chars).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated read of `/adminConfig/sheets`** -> `PERMISSION_DENIED` (Customer attempts to steal Google Sheet URL).
@@ -22,3 +23,4 @@
 10. **Path ID poisoning (`/publicCatalog/bad$id..with..dots` or >128 chars)** -> `PERMISSION_DENIED` (Path variable hardening).
 11. **Value poisoning (`spreadsheetUrl: "http://evil.com"` or `/sitePhotos/hero_grill` with `imageData: "javascript:alert(1)"`)** -> `PERMISSION_DENIED` (Regex/type guard).
 12. **Collection-wide scraping (`getDocs(collection(db, 'adminConfig'))`, `publicCatalog`, or `sitePhotos`)** -> `PERMISSION_DENIED` (`allow list: if false`).
+13. **Non-admin write or invalid `message` length on `/siteStatus/maintenance`** -> `PERMISSION_DENIED`.

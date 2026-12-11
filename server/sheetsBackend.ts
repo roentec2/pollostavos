@@ -8,7 +8,7 @@ import {
 } from '../src/data/menuData.ts';
 import type { RawSheetTables } from '../src/data/menuData.ts';
 import { applyPhotoOverridesToCatalog } from '../src/lib/photoSlots.ts';
-import type { DynamicCatalogData } from '../src/types.ts';
+import type { DynamicCatalogData, MaintenanceStatus } from '../src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +18,8 @@ const LOCAL_STATE_FILE = path.join(LOCAL_DATA_DIR, 'sheet-state.json');
 const TMP_STATE_FILE = path.join(os.tmpdir(), 'pollos-tavos-sheet-state.json');
 const LOCAL_PHOTOS_FILE = path.join(LOCAL_DATA_DIR, 'photos-state.json');
 const TMP_PHOTOS_FILE = path.join(os.tmpdir(), 'pollos-tavos-photos-state.json');
+const LOCAL_MAINTENANCE_FILE = path.join(LOCAL_DATA_DIR, 'maintenance-state.json');
+const TMP_MAINTENANCE_FILE = path.join(os.tmpdir(), 'pollos-tavos-maintenance-state.json');
 
 const FIREBASE_CONFIG_PATH = path.resolve(
   __dirname,
@@ -343,6 +345,149 @@ export async function getStoredPhotoBinary(slotKey: string): Promise<{
   };
 }
 
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  'Estamos actualizando nuestro menú y precios. Volvemos pronto.';
+
+let memoryMaintenanceCache: MaintenanceStatus | null = null;
+let maintenanceFetchedAt = 0;
+let maintenanceHydrationPromise: Promise<MaintenanceStatus> | null = null;
+const MAINTENANCE_TTL_MS = 5000;
+
+export function readMaintenanceState(): MaintenanceStatus {
+  if (memoryMaintenanceCache) return memoryMaintenanceCache;
+  for (const candidate of [LOCAL_MAINTENANCE_FILE, TMP_MAINTENANCE_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<MaintenanceStatus>;
+        if (parsed && typeof parsed.enabled === 'boolean') {
+          memoryMaintenanceCache = {
+            enabled: parsed.enabled,
+            message:
+              typeof parsed.message === 'string' && parsed.message.trim().length > 0
+                ? parsed.message.trim().slice(0, 240)
+                : DEFAULT_MAINTENANCE_MESSAGE,
+            updatedAt:
+              typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
+          };
+          return memoryMaintenanceCache;
+        }
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  memoryMaintenanceCache = {
+    enabled: false,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+  };
+  return memoryMaintenanceCache;
+}
+
+export function writeMaintenanceState(next: MaintenanceStatus) {
+  memoryMaintenanceCache = next;
+  const serialized = JSON.stringify(next, null, 2);
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_MAINTENANCE_FILE, serialized, 'utf-8');
+    return;
+  } catch {
+    // Fallback to /tmp on read-only FS
+  }
+  try {
+    fs.writeFileSync(TMP_MAINTENANCE_FILE, serialized, 'utf-8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function saveStoredMaintenance(
+  enabled: boolean,
+  message: string
+): MaintenanceStatus {
+  const cleanMessage =
+    message.trim().slice(0, 240) || DEFAULT_MAINTENANCE_MESSAGE;
+  const next: MaintenanceStatus = {
+    enabled: Boolean(enabled),
+    message: cleanMessage,
+    updatedAt: new Date().toISOString(),
+  };
+  writeMaintenanceState(next);
+  maintenanceFetchedAt = Date.now();
+  clearMenuCache();
+  return next;
+}
+
+export async function ensureMaintenanceHydrated(
+  force = false
+): Promise<MaintenanceStatus> {
+  const current = readMaintenanceState();
+  if (!force && Date.now() - maintenanceFetchedAt < MAINTENANCE_TTL_MS) {
+    return current;
+  }
+
+  if (!maintenanceHydrationPromise) {
+    maintenanceHydrationPromise = (async () => {
+      try {
+        const cfg = getFirebaseConfig();
+        if (!cfg.projectId || !cfg.firestoreDatabaseId) {
+          maintenanceFetchedAt = Date.now();
+          return readMaintenanceState();
+        }
+        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+          cfg.projectId
+        )}/databases/${encodeURIComponent(
+          cfg.firestoreDatabaseId
+        )}/documents/siteStatus/maintenance`;
+
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(3500),
+        });
+        maintenanceFetchedAt = Date.now();
+
+        if (!res.ok) {
+          return readMaintenanceState();
+        }
+
+        const docJson = (await res.json()) as {
+          fields?: {
+            enabled?: { booleanValue?: boolean };
+            message?: { stringValue?: string };
+            updatedAt?: { timestampValue?: string };
+          };
+        };
+
+        if (typeof docJson.fields?.enabled?.booleanValue === 'boolean') {
+          const remoteUpdatedAt = docJson.fields?.updatedAt?.timestampValue || '';
+          const localNow = readMaintenanceState();
+          const remoteMs = remoteUpdatedAt ? Date.parse(remoteUpdatedAt) : 0;
+          const localMs = localNow.updatedAt ? Date.parse(localNow.updatedAt) : 0;
+
+          if (!localNow.updatedAt || !Number.isFinite(localMs) || remoteMs >= localMs) {
+            const remoteState: MaintenanceStatus = {
+              enabled: docJson.fields.enabled.booleanValue,
+              message:
+                docJson.fields.message?.stringValue?.trim().slice(0, 240) ||
+                DEFAULT_MAINTENANCE_MESSAGE,
+              updatedAt: remoteUpdatedAt || new Date().toISOString(),
+            };
+            writeMaintenanceState(remoteState);
+          }
+        }
+      } catch {
+        maintenanceFetchedAt = Date.now();
+      } finally {
+        maintenanceHydrationPromise = null;
+      }
+      return readMaintenanceState();
+    })();
+  }
+
+  return maintenanceHydrationPromise;
+}
+
 // Strip private spreadsheet identifiers before returning catalog to customers
 export function sanitizePublicCatalog(
   catalog: DynamicCatalogData
@@ -354,6 +499,7 @@ export function sanitizePublicCatalog(
       mascotUrl: DEFAULT_CATALOG_DATA.storeInfo.mascotUrl,
       grillHeroUrl: DEFAULT_CATALOG_DATA.storeInfo.grillHeroUrl,
     },
+    maintenance: readMaintenanceState(),
     spreadsheetId: null,
     spreadsheetUrl: null,
   };
@@ -459,7 +605,10 @@ export async function fetchPublicSpreadsheetCatalog(
 export async function getPublicMenuData(
   forceRefresh = false
 ): Promise<DynamicCatalogData> {
-  await ensurePhotosHydrated();
+  await Promise.all([
+    ensurePhotosHydrated(),
+    ensureMaintenanceHydrated(forceRefresh),
+  ]);
   const state = readState();
   const targetSheetId = getActiveSpreadsheetId(state);
 

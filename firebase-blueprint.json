@@ -276,6 +276,47 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SiteStatus": {
+      "title": "SiteStatus",
+      "description": "Publicly readable storefront maintenance state toggled exclusively by verified admins.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "True when the storefront displays the maintenance notice to customers."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "description": "Customer-facing maintenance notice displayed while updating the menu."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the admin who updated the maintenance state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last modification."
+        }
+      },
+      "required": [
+        "enabled",
+        "message",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -298,6 +339,10 @@
     "/sitePhotoManifest/{manifestId}": {
       "schema": { "$ref": "#/entities/SitePhotoManifest" },
       "description": "Manifest listing active custom photo slots."
+    },
+    "/siteStatus/{statusId}": {
+      "schema": { "$ref": "#/entities/SiteStatus" },
+      "description": "Global storefront maintenance mode document keyed by 'maintenance'."
     }
   }
 }

@@ -4,12 +4,15 @@ import { AdminPage } from './components/AdminPage';
 import { BottomNav } from './components/BottomNav';
 import { Header } from './components/Header';
 import { InicioView } from './components/InicioView';
+import { MaintenanceView } from './components/MaintenanceView';
 import { MenuView } from './components/MenuView';
 import { OrderView } from './components/OrderView';
 import { Toast } from './components/Toast';
 import { DEFAULT_CATALOG_DATA } from './data/menuData';
 import { initAuth } from './lib/firebaseAuth';
 import {
+  DEFAULT_MAINTENANCE_MESSAGE,
+  fetchMaintenanceFromFirestore,
   fetchPhotoOverridesFromFirestore,
   fetchPublicCatalogFromFirestore,
 } from './lib/firestoreStore';
@@ -76,14 +79,21 @@ export default function App() {
     if (force || !firestoreCheckedRef.current) {
       firestoreCheckedRef.current = true;
       try {
-        const [fsCatalog, fsPhotos] = await Promise.all([
+        const [fsCatalog, fsPhotos, fsMaintenance] = await Promise.all([
           fetchPublicCatalogFromFirestore(),
           fetchPhotoOverridesFromFirestore().catch(() => ({})),
+          fetchMaintenanceFromFirestore().catch(() => null),
         ]);
         if (fsCatalog && fsCatalog.source === 'sheets') {
-          setCatalog(applyPhotoOverridesToCatalog(fsCatalog, fsPhotos));
-        } else if (Object.keys(fsPhotos).length > 0) {
-          setCatalog((prev) => applyPhotoOverridesToCatalog(prev, fsPhotos));
+          setCatalog({
+            ...applyPhotoOverridesToCatalog(fsCatalog, fsPhotos),
+            ...(fsMaintenance ? { maintenance: fsMaintenance } : {}),
+          });
+        } else if (Object.keys(fsPhotos).length > 0 || fsMaintenance) {
+          setCatalog((prev) => ({
+            ...applyPhotoOverridesToCatalog(prev, fsPhotos),
+            ...(fsMaintenance ? { maintenance: fsMaintenance } : {}),
+          }));
         }
       } catch {
         // Ignore if Firestore publicCatalog is not seeded yet
@@ -225,6 +235,20 @@ export default function App() {
   const handleClearCart = () => {
     setCartItems([]);
   };
+
+  const isMaintenanceActive = Boolean(catalog.maintenance?.enabled);
+
+  if (!isAdminRoute && isMaintenanceActive) {
+    return (
+      <MaintenanceView
+        storeInfo={catalog.storeInfo}
+        message={
+          catalog.maintenance?.message || DEFAULT_MAINTENANCE_MESSAGE
+        }
+        onRetry={() => fetchLiveCatalog(true)}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">

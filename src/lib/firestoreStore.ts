@@ -7,7 +7,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { DEFAULT_CATALOG_DATA } from '../data/menuData';
-import type { DynamicCatalogData } from '../types';
+import type { DynamicCatalogData, MaintenanceStatus } from '../types';
 import { auth, db } from './firebaseAuth';
 
 export enum OperationType {
@@ -431,5 +431,72 @@ export async function deleteSitePhotoFromFirestore(slotKey: string): Promise<voi
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, SITE_PHOTO_MANIFEST_PATH);
+  }
+}
+
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  'Estamos actualizando nuestro menú y precios. Volvemos pronto.';
+
+const SITE_STATUS_MAINTENANCE_PATH = 'siteStatus/maintenance';
+
+export async function fetchMaintenanceFromFirestore(): Promise<MaintenanceStatus | null> {
+  try {
+    const snap = await getDoc(doc(db, 'siteStatus', 'maintenance'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as {
+      enabled?: unknown;
+      message?: unknown;
+      updatedAt?: { toDate?: () => Date };
+    };
+    return {
+      enabled: Boolean(data.enabled),
+      message:
+        typeof data.message === 'string' && data.message.trim().length > 0
+          ? data.message.trim().slice(0, 240)
+          : DEFAULT_MAINTENANCE_MESSAGE,
+      updatedAt: data.updatedAt?.toDate
+        ? data.updatedAt.toDate().toISOString()
+        : undefined,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, SITE_STATUS_MAINTENANCE_PATH);
+  }
+}
+
+export async function saveMaintenanceToFirestore(
+  enabled: boolean,
+  message: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error(
+      'Debes iniciar sesión con Google para cambiar el modo mantenimiento.'
+    );
+  }
+
+  const cleanMessage =
+    message.trim().slice(0, 240) || DEFAULT_MAINTENANCE_MESSAGE;
+  const statusRef = doc(db, 'siteStatus', 'maintenance');
+
+  try {
+    const existing = await getDoc(statusRef);
+    if (!existing.exists()) {
+      await setDoc(statusRef, {
+        enabled: Boolean(enabled),
+        message: cleanMessage,
+        updatedByUid: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(statusRef, {
+        enabled: Boolean(enabled),
+        message: cleanMessage,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, SITE_STATUS_MAINTENANCE_PATH);
   }
 }

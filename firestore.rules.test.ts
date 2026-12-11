@@ -143,6 +143,25 @@ export async function runRulesSecurityTests() {
         updatedAt: serverTimestamp(),
       })
     );
+    // 14. Non-admin write or empty message on siteStatus/maintenance
+    await assertFails(
+      setDoc(doc(regularUserCtx.firestore(), 'siteStatus', 'maintenance'), {
+        enabled: true,
+        message: 'Cerrado por ataque',
+        updatedByUid: 'user-uid-2',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(adminCtx.firestore(), 'siteStatus', 'maintenance'), {
+        enabled: true,
+        message: '',
+        updatedByUid: 'admin-uid-1',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
   } finally {
     await testEnv.cleanup();
   }

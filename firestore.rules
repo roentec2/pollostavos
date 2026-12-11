@@ -212,6 +212,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSiteStatus(data) {
+      return data.keys().hasAll([
+          'enabled',
+          'message',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enabled',
+          'message',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.enabled is bool
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 240
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Startup Connection Check ----
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -339,6 +364,31 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(manifestId) && manifestId == 'current' && isAdmin();
+    }
+
+    // ---- Public Storefront Maintenance Status ----
+    match /siteStatus/{statusId} {
+      allow get: if isValidId(statusId) && statusId == 'maintenance';
+      allow list: if false;
+      allow create: if isValidId(statusId)
+        && statusId == 'maintenance'
+        && isValidSiteStatus(incoming())
+        && isAdmin()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(statusId)
+        && statusId == 'maintenance'
+        && isValidSiteStatus(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled',
+          'message',
+          'updatedByUid',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(statusId) && statusId == 'maintenance' && isAdmin();
     }
   }
 }

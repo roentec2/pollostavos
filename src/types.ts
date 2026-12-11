@@ -72,6 +72,12 @@ export interface StoreInfo {
   };
 }
 
+export interface MaintenanceStatus {
+  enabled: boolean;
+  message: string;
+  updatedAt?: string;
+}
+
 export interface DynamicCatalogData {
   storeInfo: StoreInfo;
   inicioSpecialties: InicioSpecialty[];
@@ -89,6 +95,7 @@ export interface DynamicCatalogData {
     salchichas: string;
     salchichasPreparadas: string;
   };
+  maintenance?: MaintenanceStatus;
   source: 'default' | 'sheets';
   spreadsheetId?: string | null;
   spreadsheetUrl?: string | null;
