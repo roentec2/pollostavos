@@ -7,7 +7,7 @@ import { InicioView } from './components/InicioView';
 import { MenuView } from './components/MenuView';
 import { OrderView } from './components/OrderView';
 import { Toast } from './components/Toast';
-import { DEFAULT_CATALOG_DATA, INITIAL_CART_ITEMS } from './data/menuData';
+import { DEFAULT_CATALOG_DATA } from './data/menuData';
 import { initAuth } from './lib/firebaseAuth';
 import {
   fetchPhotoOverridesFromFirestore,
@@ -17,7 +17,7 @@ import { applyPhotoOverridesToCatalog } from './lib/photoSlots';
 import { getPromoAvailability, getStoreOpenStatus } from './lib/storeSchedule';
 import { CartItem, DynamicCatalogData, TabId } from './types';
 
-const STORAGE_KEY = 'pollos_tavos_cart_v1';
+const STORAGE_KEY = 'pollos_tavos_cart_v2';
 
 function loadInitialCart(): CartItem[] {
   try {
@@ -29,9 +29,9 @@ function loadInitialCart(): CartItem[] {
       }
     }
   } catch {
-    // Fallback to initial signature cart
+    // Fallback to empty cart
   }
-  return INITIAL_CART_ITEMS;
+  return [];
 }
 
 function checkIsAdminRoute(): boolean {
