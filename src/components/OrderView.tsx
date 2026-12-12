@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   Bike,
@@ -19,6 +19,7 @@ import {
   Timer,
   Trash2,
   Truck,
+  User,
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ export function OrderView({
   const [deliveryType, setDeliveryType] = useState<DeliveryType>('pickup');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [form, setForm] = useState<DeliveryFormState>({
+    customerName: '',
     address: '',
     references: '',
     phone: '',
@@ -63,6 +65,7 @@ export function OrderView({
   const [copiedClabe, setCopiedClabe] = useState(false);
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const customerNameInputRef = useRef<HTMLInputElement | null>(null);
 
   const subtotal = useMemo(
     () => items.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -122,6 +125,7 @@ export function OrderView({
       .join('\n');
 
     let msg = `🍗 *¡Hola Pollos Tavos! Quiero hacer un pedido:*\n\n${itemsLines}\n\n`;
+    msg += `👤 *Pedido a nombre de:* ${form.customerName.trim() || 'Por confirmar'}\n`;
 
     if (deliveryType === 'delivery') {
       msg += `📍 *Entrega:* A Domicilio\n`;
@@ -180,7 +184,38 @@ export function OrderView({
     }
   };
 
+  const validateOrder = (): boolean => {
+    if (!form.customerName.trim()) {
+      setValidationError(
+        'Por favor ingresa el nombre de la persona a quien estará el pedido.'
+      );
+      customerNameInputRef.current?.focus();
+      customerNameInputRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+      return false;
+    }
+    if (deliveryType === 'delivery') {
+      if (!form.address.trim() || !form.phone.trim()) {
+        setValidationError(
+          'Por favor ingresa tu dirección completa y teléfono de contacto para entrega a domicilio.'
+        );
+        return false;
+      }
+    }
+    if (cashInsufficient) {
+      setValidationError(
+        `El monto en efectivo debe ser de al menos $${total.toFixed(2)} MXN.`
+      );
+      return false;
+    }
+    setValidationError(null);
+    return true;
+  };
+
   const handleCopyOrderSummary = async () => {
+    if (!validateOrder()) return;
     try {
       await navigator.clipboard?.writeText(whatsappText);
       setCopiedOrder(true);
@@ -191,23 +226,9 @@ export function OrderView({
   };
 
   const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (deliveryType === 'delivery') {
-      if (!form.address.trim() || !form.phone.trim()) {
-        e.preventDefault();
-        setValidationError(
-          'Por favor ingresa tu dirección completa y teléfono de contacto para entrega a domicilio.'
-        );
-        return;
-      }
-    }
-    if (cashInsufficient) {
+    if (!validateOrder()) {
       e.preventDefault();
-      setValidationError(
-        `El monto en efectivo debe ser de al menos $${total.toFixed(2)} MXN.`
-      );
-      return;
     }
-    setValidationError(null);
   };
 
   if (items.length === 0) {
@@ -429,6 +450,38 @@ export function OrderView({
               </div>
             </div>
 
+            {/* Mandatory customer name for both delivery & pickup */}
+            <div className="bg-surface-container-lowest rounded-xl p-3 shadow-xs border border-outline-variant/30">
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs text-charcoal-black font-bold flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-flame-red flex-shrink-0" />
+                  <span>
+                    Nombre de quien estará el pedido{' '}
+                    <span className="text-flame-red">*</span>
+                  </span>
+                </span>
+                <input
+                  ref={customerNameInputRef}
+                  type="text"
+                  required
+                  value={form.customerName}
+                  onChange={(e) => {
+                    setForm((prev) => ({
+                      ...prev,
+                      customerName: e.target.value,
+                    }));
+                    if (validationError) setValidationError(null);
+                  }}
+                  placeholder="Ej. Carlos Hernández (quien recibe o recoge)"
+                  className={`w-full px-3 py-2 rounded-lg bg-warm-cream border text-sm text-charcoal-black outline-none focus:border-roast-amber ${
+                    validationError && !form.customerName.trim()
+                      ? 'border-flame-red ring-1 ring-flame-red/30'
+                      : 'border-outline-variant/40'
+                  }`}
+                />
+              </label>
+            </div>
+
             {deliveryType === 'delivery' ? (
               <div className="bg-surface-container-lowest rounded-xl p-3 shadow-xs flex flex-col gap-2.5 border border-outline-variant/30">
                 <div className="flex items-center justify-between border-b border-surface-container-high pb-2">
@@ -451,9 +504,10 @@ export function OrderView({
                     <input
                       type="text"
                       value={form.address}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, address: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setForm((prev) => ({ ...prev, address: e.target.value }));
+                        if (validationError) setValidationError(null);
+                      }}
                       placeholder="Ej. Hacienda la palma 101A Col. Rincon de la Hacienda"
                       className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
                     />
@@ -479,9 +533,10 @@ export function OrderView({
                     <input
                       type="tel"
                       value={form.phone}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, phone: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setForm((prev) => ({ ...prev, phone: e.target.value }));
+                        if (validationError) setValidationError(null);
+                      }}
                       placeholder="Ej. 81 1234 5678"
                       className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
                     />
@@ -557,7 +612,7 @@ export function OrderView({
 
                 <label className="flex flex-col gap-1 pt-1">
                   <span className="text-xs text-on-surface-variant font-semibold">
-                    Tu nombre o notas para recoger (opcional)
+                    Notas adicionales para recoger (opcional)
                   </span>
                   <input
                     type="text"
@@ -565,7 +620,7 @@ export function OrderView({
                     onChange={(e) =>
                       setForm((prev) => ({ ...prev, notes: e.target.value }))
                     }
-                    placeholder="Ej. A nombre de Carlos, salsa aparte"
+                    placeholder="Ej. Salsa aparte, sin cebolla"
                     className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
                   />
                 </label>

@@ -113,6 +113,7 @@ export interface CartItem {
 }
 
 export interface DeliveryFormState {
+  customerName: string;
   address: string;
   references: string;
   phone: string;
