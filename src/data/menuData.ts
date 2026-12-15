@@ -434,12 +434,17 @@ export function buildSheetSeedData(catalog: DynamicCatalogData) {
     ['Aviso Promociones', catalog.storeInfo.promoNotice, 'Guarniciones incluidas en promos'],
   ];
 
+  const pedidosRows: (string | number)[][] = [
+    ['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha'],
+  ];
+
   return {
     Promociones: promocionesRows,
     Paquetes: paquetesRows,
     Menu: menuRows,
     Complementos: complementosRows,
     Horario: horarioRows,
+    Pedidos: pedidosRows,
   };
 }
 

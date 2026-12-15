@@ -3,7 +3,7 @@ import {
   parseSheetTablesToCatalog,
   RawSheetTables,
 } from '../data/menuData';
-import { DynamicCatalogData } from '../types';
+import { DynamicCatalogData, OrderLogRecord } from '../types';
 
 export interface CreateSheetResult {
   spreadsheetId: string;
@@ -20,7 +20,8 @@ export function extractSpreadsheetId(input: string): string | null {
   return null;
 }
 
-const TAB_NAMES = ['Promociones', 'Paquetes', 'Menu', 'Complementos', 'Horario'] as const;
+const CATALOG_TAB_NAMES = ['Promociones', 'Paquetes', 'Menu', 'Complementos', 'Horario'] as const;
+const CREATE_TAB_NAMES = [...CATALOG_TAB_NAMES, 'Pedidos'] as const;
 
 export async function createPollosTavosSpreadsheet(
   accessToken: string,
@@ -40,7 +41,7 @@ export async function createPollosTavosSpreadsheet(
         title: 'Pollos Tavos — Menú y Horario',
         locale: 'es_MX',
       },
-      sheets: TAB_NAMES.map((title) => ({
+      sheets: CREATE_TAB_NAMES.map((title) => ({
         properties: {
           title,
           gridProperties: { frozenRowCount: 1 },
@@ -65,9 +66,9 @@ export async function createPollosTavosSpreadsheet(
     created.spreadsheetUrl ||
     `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
-  // 2. Populate all 5 tabs with current menu & schedule values
+  // 2. Populate all 6 tabs (including Pedidos headers)
   const seed = buildSheetSeedData(catalog);
-  const valueData = TAB_NAMES.map((tab) => ({
+  const valueData = CREATE_TAB_NAMES.map((tab) => ({
     range: `'${tab}'!A1`,
     majorDimension: 'ROWS',
     values: seed[tab],
@@ -202,10 +203,10 @@ export async function fetchSpreadsheetWithToken(
           .replace(/[\u0300-\u036f]/g, '') === target.toLowerCase()
     );
 
-  const matchedPairs = TAB_NAMES.map((target) => ({
+  const matchedPairs = CATALOG_TAB_NAMES.map((target) => ({
     target,
     actual: matchTab(target),
-  })).filter((pair): pair is { target: (typeof TAB_NAMES)[number]; actual: string } =>
+  })).filter((pair): pair is { target: (typeof CATALOG_TAB_NAMES)[number]; actual: string } =>
     Boolean(pair.actual)
   );
 
@@ -242,4 +243,207 @@ export async function fetchSpreadsheetWithToken(
   });
 
   return parseSheetTablesToCatalog(tables, spreadsheetId, meta.spreadsheetUrl);
+}
+
+function formatOrderTimestamp(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      timeZone: 'America/Monterrey',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export async function syncOrdersToGoogleSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  orders: OrderLogRecord[]
+): Promise<{ syncedIds: string[]; tabCreated: boolean; tabTitle: string }> {
+  const headers = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title)`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+
+  if (!metaRes.ok) {
+    const errText = await metaRes.text();
+    throw new Error(
+      `No se pudo abrir la hoja de Google Sheets (${metaRes.status}): ${errText}`
+    );
+  }
+
+  const meta = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  };
+
+  const existingPedidos = (meta.sheets || []).find((s) => {
+    const t = s.properties?.title || '';
+    return (
+      t
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '') === 'pedidos'
+    );
+  });
+
+  let tabTitle = existingPedidos?.properties?.title || 'Pedidos';
+  let tabCreated = false;
+
+  if (!existingPedidos) {
+    const addRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: 'Pedidos',
+                  gridProperties: { frozenRowCount: 1 },
+                },
+              },
+            },
+          ],
+        }),
+      }
+    );
+
+    if (!addRes.ok) {
+      const errText = await addRes.text();
+      throw new Error(`No se pudo crear la pestaña "Pedidos": ${errText}`);
+    }
+
+    const addData = (await addRes.json()) as {
+      replies?: Array<{ addSheet?: { properties?: { sheetId?: number } } }>;
+    };
+    const newSheetId = addData.replies?.[0]?.addSheet?.properties?.sheetId;
+    tabCreated = true;
+    tabTitle = 'Pedidos';
+
+    await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/'Pedidos'!A1:E1?valueInputOption=USER_ENTERED`,
+      {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']],
+        }),
+      }
+    );
+
+    if (typeof newSheetId === 'number') {
+      await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            requests: [
+              {
+                repeatCell: {
+                  range: { sheetId: newSheetId, startRowIndex: 0, endRowIndex: 1 },
+                  cell: {
+                    userEnteredFormat: {
+                      backgroundColor: { red: 0.757, green: 0.071, blue: 0.122 },
+                      textFormat: {
+                        foregroundColor: { red: 1, green: 1, blue: 1 },
+                        bold: true,
+                        fontSize: 10,
+                      },
+                      horizontalAlignment: 'LEFT',
+                    },
+                  },
+                  fields:
+                    'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)',
+                },
+              },
+              {
+                autoResizeDimensions: {
+                  dimensions: {
+                    sheetId: newSheetId,
+                    dimension: 'COLUMNS',
+                    startIndex: 0,
+                    endIndex: 5,
+                  },
+                },
+              },
+            ],
+          }),
+        }
+      ).catch(() => {});
+    }
+  } else {
+    // Ensure header row exists if the Pedidos tab was created manually and left blank
+    const checkHeaderRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+        `'${tabTitle}'!A1:C1`
+      )}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (checkHeaderRes.ok) {
+      const checkJson = (await checkHeaderRes.json()) as {
+        values?: string[][];
+      };
+      if (!checkJson.values || checkJson.values.length === 0) {
+        await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+            `'${tabTitle}'!A1:E1`
+          )}?valueInputOption=USER_ENTERED`,
+          {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({
+              values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']],
+            }),
+          }
+        );
+      }
+    }
+  }
+
+  const pending = orders.filter((o) => !o.syncedToSheet);
+  if (pending.length === 0) {
+    return { syncedIds: [], tabCreated, tabTitle };
+  }
+
+  const rows = pending.map((order) => [
+    order.nombre,
+    order.direccion,
+    order.pedido,
+    `$${Number(order.total || 0).toFixed(2)}`,
+    formatOrderTimestamp(order.createdAt),
+  ]);
+
+  const appendRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+      `'${tabTitle}'!A1`
+    )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ values: rows }),
+    }
+  );
+
+  if (!appendRes.ok) {
+    const errText = await appendRes.text();
+    throw new Error(
+      `No se pudieron guardar los pedidos en Google Sheets: ${errText}`
+    );
+  }
+
+  return {
+    syncedIds: pending.map((o) => o.id),
+    tabCreated,
+    tabTitle,
+  };
 }

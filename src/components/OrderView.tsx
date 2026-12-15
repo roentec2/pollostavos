@@ -66,6 +66,9 @@ export function OrderView({
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const customerNameInputRef = useRef<HTMLInputElement | null>(null);
+  const lastLoggedOrderRef = useRef<{ signature: string; at: number } | null>(
+    null
+  );
 
   const subtotal = useMemo(
     () => items.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -214,6 +217,56 @@ export function OrderView({
     return true;
   };
 
+  const logOrderToBackend = () => {
+    const nombre = form.customerName.trim();
+    const direccion =
+      deliveryType === 'delivery'
+        ? [
+            form.address.trim(),
+            form.references.trim() ? `Ref: ${form.references.trim()}` : '',
+            form.phone.trim() ? `Tel: ${form.phone.trim()}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'Recoger en sucursal';
+
+    const itemsSummary = items
+      .map((it) => `${it.qty}x ${it.name}`)
+      .join(', ');
+    const paymentLabel =
+      paymentMethod === 'cash'
+        ? `Efectivo ($${parsedCash.toFixed(0)})`
+        : 'Transferencia BBVA';
+    const notesPart = form.notes.trim() ? ` · Notas: ${form.notes.trim()}` : '';
+    const pedido = `${itemsSummary} [${paymentLabel}${notesPart}]`;
+
+    const signature = `${nombre}|${direccion}|${pedido}|${total.toFixed(2)}`;
+    const now = Date.now();
+    if (
+      lastLoggedOrderRef.current &&
+      lastLoggedOrderRef.current.signature === signature &&
+      now - lastLoggedOrderRef.current.at < 8000
+    ) {
+      return;
+    }
+    lastLoggedOrderRef.current = { signature, at: now };
+
+    void fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        nombre,
+        direccion,
+        pedido,
+        total,
+        deliveryType,
+      }),
+    }).catch(() => {
+      // Non-blocking: never interrupt the customer's WhatsApp order flow
+    });
+  };
+
   const handleCopyOrderSummary = async () => {
     if (!validateOrder()) return;
     try {
@@ -228,7 +281,9 @@ export function OrderView({
   const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!validateOrder()) {
       e.preventDefault();
+      return;
     }
+    logOrderToBackend();
   };
 
   if (items.length === 0) {

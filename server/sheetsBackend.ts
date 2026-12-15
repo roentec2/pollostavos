@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,12 @@ import {
 } from '../src/data/menuData.ts';
 import type { RawSheetTables } from '../src/data/menuData.ts';
 import { applyPhotoOverridesToCatalog } from '../src/lib/photoSlots.ts';
-import type { DynamicCatalogData, MaintenanceStatus } from '../src/types.ts';
+import type {
+  DeliveryType,
+  DynamicCatalogData,
+  MaintenanceStatus,
+  OrderLogRecord,
+} from '../src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +26,8 @@ const LOCAL_PHOTOS_FILE = path.join(LOCAL_DATA_DIR, 'photos-state.json');
 const TMP_PHOTOS_FILE = path.join(os.tmpdir(), 'pollos-tavos-photos-state.json');
 const LOCAL_MAINTENANCE_FILE = path.join(LOCAL_DATA_DIR, 'maintenance-state.json');
 const TMP_MAINTENANCE_FILE = path.join(os.tmpdir(), 'pollos-tavos-maintenance-state.json');
+const LOCAL_ORDERS_FILE = path.join(LOCAL_DATA_DIR, 'orders-state.json');
+const TMP_ORDERS_FILE = path.join(os.tmpdir(), 'pollos-tavos-orders-state.json');
 
 const FIREBASE_CONFIG_PATH = path.resolve(
   __dirname,
@@ -791,3 +799,223 @@ export async function verifyFirebaseAdminToken(
     error: 'Aún no se ha reclamado el acceso de administrador en este servidor.',
   };
 }
+
+export interface PersistedOrdersState {
+  orders: OrderLogRecord[];
+  webhookUrl: string | null;
+}
+
+const MAX_STORED_ORDERS = 200;
+let memoryOrdersCache: PersistedOrdersState | null = null;
+
+function isValidAppsScriptWebhookUrl(url: string): boolean {
+  return /^https:\/\/script\.google(?:usercontent)?\.com\/.+/.test(url);
+}
+
+function getEnvOrdersWebhookUrl(): string | null {
+  const raw = (process.env.GOOGLE_ORDERS_WEBHOOK_URL || '').trim();
+  if (raw && isValidAppsScriptWebhookUrl(raw)) {
+    return raw;
+  }
+  return null;
+}
+
+function formatOrderTimestampEsMx(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('es-MX', {
+      timeZone: 'America/Monterrey',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+export function readOrdersState(): PersistedOrdersState {
+  if (memoryOrdersCache) return memoryOrdersCache;
+  for (const candidate of [LOCAL_ORDERS_FILE, TMP_ORDERS_FILE]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<PersistedOrdersState>;
+        const orders = Array.isArray(parsed.orders)
+          ? parsed.orders.slice(0, MAX_STORED_ORDERS)
+          : [];
+        const webhookUrl =
+          typeof parsed.webhookUrl === 'string' &&
+          isValidAppsScriptWebhookUrl(parsed.webhookUrl)
+            ? parsed.webhookUrl
+            : null;
+        memoryOrdersCache = { orders, webhookUrl };
+        return memoryOrdersCache;
+      }
+    } catch {
+      // Try next file
+    }
+  }
+  memoryOrdersCache = { orders: [], webhookUrl: null };
+  return memoryOrdersCache;
+}
+
+export function writeOrdersState(next: PersistedOrdersState) {
+  memoryOrdersCache = next;
+  const serialized = JSON.stringify(next, null, 2);
+  try {
+    if (!fs.existsSync(LOCAL_DATA_DIR)) {
+      fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(LOCAL_ORDERS_FILE, serialized, 'utf-8');
+    return;
+  } catch {
+    // Vercel /var/task is read-only; fall back to /tmp
+  }
+  try {
+    fs.writeFileSync(TMP_ORDERS_FILE, serialized, 'utf-8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+export function getOrdersAdminSnapshot(): {
+  orders: OrderLogRecord[];
+  webhookUrl: string | null;
+  envWebhookConfigured: boolean;
+} {
+  const state = readOrdersState();
+  return {
+    orders: state.orders,
+    webhookUrl: state.webhookUrl,
+    envWebhookConfigured: Boolean(getEnvOrdersWebhookUrl()),
+  };
+}
+
+export async function recordCustomerOrder(input: {
+  nombre?: unknown;
+  direccion?: unknown;
+  pedido?: unknown;
+  total?: unknown;
+  deliveryType?: unknown;
+}): Promise<
+  | { ok: true; record: OrderLogRecord; syncedToSheet: boolean }
+  | { ok: false; error: string }
+> {
+  const nombre =
+    typeof input.nombre === 'string'
+      ? input.nombre.replace(/\s+/g, ' ').trim().slice(0, 120)
+      : '';
+  const direccion =
+    typeof input.direccion === 'string'
+      ? input.direccion.replace(/\s+/g, ' ').trim().slice(0, 300)
+      : '';
+  const pedido =
+    typeof input.pedido === 'string'
+      ? input.pedido.replace(/\s+/g, ' ').trim().slice(0, 1000)
+      : '';
+
+  if (!nombre || !direccion || !pedido) {
+    return {
+      ok: false,
+      error: 'Faltan campos obligatorios del pedido (nombre, dirección, pedido).',
+    };
+  }
+
+  const parsedTotal = Number(input.total ?? 0);
+  if (!Number.isFinite(parsedTotal) || parsedTotal < 0 || parsedTotal > 100_000) {
+    return { ok: false, error: 'Monto total inválido.' };
+  }
+
+  const deliveryType: DeliveryType =
+    input.deliveryType === 'delivery' ? 'delivery' : 'pickup';
+
+  const nowIso = new Date().toISOString();
+  const state = readOrdersState();
+  const activeWebhook = getEnvOrdersWebhookUrl() || state.webhookUrl;
+
+  let syncedToSheet = false;
+  if (activeWebhook) {
+    try {
+      const hookRes = await fetch(activeWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombre,
+          direccion,
+          pedido,
+          total: `$${parsedTotal.toFixed(2)}`,
+          fecha: formatOrderTimestampEsMx(nowIso),
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      if (hookRes.ok) {
+        syncedToSheet = true;
+      }
+    } catch {
+      // Keep order queued for manual sync from /admin
+    }
+  }
+
+  const record: OrderLogRecord = {
+    id: crypto.randomUUID(),
+    nombre,
+    direccion,
+    pedido,
+    total: Math.round(parsedTotal * 100) / 100,
+    deliveryType,
+    createdAt: nowIso,
+    syncedToSheet,
+  };
+
+  const nextOrders = [record, ...state.orders].slice(0, MAX_STORED_ORDERS);
+  writeOrdersState({
+    ...state,
+    orders: nextOrders,
+  });
+
+  return { ok: true, record, syncedToSheet };
+}
+
+export function markOrdersSynced(orderIds: string[]): OrderLogRecord[] {
+  const idSet = new Set(orderIds.filter((id) => typeof id === 'string' && id.trim()));
+  const state = readOrdersState();
+  if (idSet.size === 0) return state.orders;
+
+  const updated = state.orders.map((order) =>
+    idSet.has(order.id) ? { ...order, syncedToSheet: true } : order
+  );
+  writeOrdersState({
+    ...state,
+    orders: updated,
+  });
+  return updated;
+}
+
+export function setOrdersWebhookUrl(
+  rawUrl: string | null
+): { ok: true; webhookUrl: string | null } | { ok: false; error: string } {
+  const trimmed = (rawUrl || '').trim();
+  const state = readOrdersState();
+
+  if (!trimmed) {
+    writeOrdersState({
+      ...state,
+      webhookUrl: null,
+    });
+    return { ok: true, webhookUrl: null };
+  }
+
+  if (!isValidAppsScriptWebhookUrl(trimmed)) {
+    return {
+      ok: false,
+      error:
+        'La URL debe comenzar con https://script.google.com/ (Web App de Google Apps Script).',
+    };
+  }
+
+  writeOrdersState({
+    ...state,
+    webhookUrl: trimmed,
+  });
+  return { ok: true, webhookUrl: trimmed };
+}
+

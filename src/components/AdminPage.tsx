@@ -6,6 +6,9 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
   Copy,
   ExternalLink,
   FileSpreadsheet,
@@ -24,6 +27,7 @@ import {
   createPollosTavosSpreadsheet,
   extractSpreadsheetId,
   fetchSpreadsheetWithToken,
+  syncOrdersToGoogleSheet,
 } from '../lib/googleSheetsService';
 import {
   getAccessToken,
@@ -47,7 +51,11 @@ import {
   type PhotoSection,
   type PhotoSlotDescriptor,
 } from '../lib/photoSlots';
-import { DynamicCatalogData, type MaintenanceStatus } from '../types';
+import {
+  DynamicCatalogData,
+  type MaintenanceStatus,
+  type OrderLogRecord,
+} from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface AdminPageProps {
@@ -87,6 +95,23 @@ const PHOTO_SECTION_TABS: { id: PhotoSection; label: string }[] = [
   { id: 'complementos', label: 'Complementos' },
 ];
 
+const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Pedidos') || ss.insertSheet('Pedidos');
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']);
+  }
+  var data = JSON.parse(e.postData.contents);
+  sheet.appendRow([
+    data.nombre || '',
+    data.direccion || '',
+    data.pedido || '',
+    data.total || '',
+    data.fecha || ''
+  ]);
+  return ContentService.createTextOutput('OK');
+}`;
+
 export function AdminPage({
   user,
   hasToken,
@@ -114,18 +139,31 @@ export function AdminPage({
   );
   const [togglingMaintenance, setTogglingMaintenance] = useState(false);
 
+  const [orders, setOrders] = useState<OrderLogRecord[]>([]);
+  const [ordersWebhookUrl, setOrdersWebhookUrl] = useState('');
+  const [envWebhookConfigured, setEnvWebhookConfigured] = useState(false);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [syncingOrders, setSyncingOrders] = useState(false);
+  const [savingWebhook, setSavingWebhook] = useState(false);
+  const [showWebhookConfig, setShowWebhookConfig] = useState(false);
+
   const [sheetInput, setSheetInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation>(null);
-  const [copiedKey, setCopiedKey] = useState<'sheet' | 'email' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'sheet' | 'email' | 'script' | null>(null);
   const onCatalogUpdatedRef = useRef(onCatalogUpdated);
   onCatalogUpdatedRef.current = onCatalogUpdated;
   const lastVerifiedUidRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingPhotoSlotRef = useRef<PhotoSlotDescriptor | null>(null);
+
+  const pendingOrdersCount = useMemo(
+    () => orders.filter((o) => !o.syncedToSheet).length,
+    [orders]
+  );
 
   const customSlotSet = useMemo(() => new Set(customSlotKeys), [customSlotKeys]);
   const allPhotoSlots = useMemo(
@@ -136,6 +174,33 @@ export function AdminPage({
     () => allPhotoSlots.filter((slot) => slot.section === activePhotoSection),
     [allPhotoSlots, activePhotoSection]
   );
+
+  const fetchAdminOrders = useCallback(async (explicitIdToken?: string) => {
+    const idToken = explicitIdToken || (await getFirebaseIdToken());
+    if (!idToken) return;
+    setLoadingOrders(true);
+    try {
+      const res = await fetch('/api/admin/orders', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) return;
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        orders?: OrderLogRecord[];
+        webhookUrl?: string | null;
+        envWebhookConfigured?: boolean;
+      };
+      if (payload.ok && Array.isArray(payload.orders)) {
+        setOrders(payload.orders);
+        setOrdersWebhookUrl(payload.webhookUrl || '');
+        setEnvWebhookConfigured(Boolean(payload.envWebhookConfigured));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingOrders(false);
+    }
+  }, []);
 
   const verifyAdminSession = useCallback(async () => {
     const idToken = await getFirebaseIdToken();
@@ -212,6 +277,8 @@ export function AdminPage({
             if (data.catalog) onCatalogUpdatedRef.current(data.catalog);
           }
         }
+
+        void fetchAdminOrders(idToken);
       } else {
         setAdminVerified(false);
         setNeedsClaim(Boolean(data.needsClaim));
@@ -227,7 +294,7 @@ export function AdminPage({
     } finally {
       setCheckingAccess(false);
     }
-  }, [user?.email]);
+  }, [user?.email, fetchAdminOrders]);
 
   const userUid = user?.uid ?? null;
   useEffect(() => {
@@ -487,13 +554,130 @@ export function AdminPage({
     setPendingConfirm({ type: 'sync-auth', spreadsheetId: id });
   };
 
-  const copyValue = async (key: 'sheet' | 'email', value: string) => {
+  const copyValue = async (key: 'sheet' | 'email' | 'script', value: string) => {
     try {
       await navigator.clipboard?.writeText(value);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 1800);
     } catch {
       // Ignore clipboard failures
+    }
+  };
+
+  const handleSyncOrdersToSheet = async () => {
+    const targetSheetId = extractSpreadsheetId(sheetInput) || privateSheetId;
+    if (!targetSheetId) {
+      setErrorMessage(
+        'Primero genera o vincula tu hoja de Google Sheets para crear la pestaña "Pedidos".'
+      );
+      return;
+    }
+
+    setSyncingOrders(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const token = await ensureSheetsToken();
+      const idToken = await getFirebaseIdToken();
+      if (!token || !idToken) {
+        throw new Error(
+          'Vuelve a iniciar sesión con Google para escribir en tu hoja.'
+        );
+      }
+
+      const result = await syncOrdersToGoogleSheet(token, targetSheetId, orders);
+
+      if (result.syncedIds.length > 0) {
+        const markRes = await fetch('/api/admin/orders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: 'mark-synced',
+            orderIds: result.syncedIds,
+          }),
+        });
+        if (markRes.ok) {
+          const markJson = (await markRes.json()) as {
+            orders?: OrderLogRecord[];
+          };
+          if (Array.isArray(markJson.orders)) {
+            setOrders(markJson.orders);
+          }
+        }
+      }
+
+      if (result.tabCreated && result.syncedIds.length > 0) {
+        setStatusMessage(
+          `Se creó la pestaña "${result.tabTitle}" y se enviaron ${result.syncedIds.length} pedido(s) a Google Sheets.`
+        );
+      } else if (result.tabCreated) {
+        setStatusMessage(
+          `Se creó la pestaña "${result.tabTitle}" (Nombre, Direccion, Pedido, Total, Fecha) en tu Google Sheet.`
+        );
+      } else if (result.syncedIds.length > 0) {
+        setStatusMessage(
+          `Se guardaron ${result.syncedIds.length} pedido(s) nuevos en la pestaña "${result.tabTitle}".`
+        );
+      } else {
+        setStatusMessage(
+          `La pestaña "${result.tabTitle}" ya existe y no hay pedidos pendientes por enviar.`
+        );
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron sincronizar los pedidos a Google Sheets.'
+      );
+    } finally {
+      setSyncingOrders(false);
+    }
+  };
+
+  const handleSaveOrdersWebhook = async () => {
+    setSavingWebhook(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const idToken = await getFirebaseIdToken();
+      if (!idToken) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+      const res = await fetch('/api/admin/orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          action: 'set-webhook',
+          webhookUrl: ordersWebhookUrl.trim(),
+        }),
+      });
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        webhookUrl?: string | null;
+      };
+      if (!res.ok || !payload.ok) {
+        throw new Error(payload.error || 'No se pudo guardar el webhook.');
+      }
+      setOrdersWebhookUrl(payload.webhookUrl || '');
+      setStatusMessage(
+        payload.webhookUrl
+          ? 'Envío automático 24/7 activado: cada pedido nuevo se enviará directo a tu pestaña "Pedidos".'
+          : 'Webhook de envío automático eliminado.'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error al guardar la URL del webhook.'
+      );
+    } finally {
+      setSavingWebhook(false);
     }
   };
 
@@ -967,7 +1151,7 @@ export function AdminPage({
                       Crear hoja automática desde cero
                     </h2>
                     <p className="text-xs text-on-surface-variant mt-0.5">
-                      Genera en tu Google Drive la hoja con Promociones, Paquetes, Menu, Complementos y Horario.
+                      Genera en tu Google Drive la hoja con Promociones, Paquetes, Menu, Complementos, Horario y Pedidos.
                     </p>
                   </div>
                   <button
@@ -1017,6 +1201,188 @@ export function AdminPage({
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Desvincular hoja</span>
                       </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Orders Log & "Pedidos" Sheet Tab Sync */}
+              <div className="rounded-xl border border-outline-variant/30 p-4 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-flame-red/10 text-flame-red flex items-center justify-center flex-shrink-0">
+                      <ClipboardList className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-sm font-bold text-charcoal-black">
+                          Pedidos Realizados (Pestaña «Pedidos»)
+                        </h2>
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                            pendingOrdersCount > 0
+                              ? 'bg-roast-amber text-white'
+                              : 'bg-surface-container text-on-surface-variant'
+                          }`}
+                        >
+                          {pendingOrdersCount > 0
+                            ? `${pendingOrdersCount} pendiente(s)`
+                            : `${orders.length} registrado(s)`}
+                        </span>
+                      </div>
+                      <p className="text-xs text-on-surface-variant mt-0.5">
+                        Columnas en Google Sheets: <strong>Nombre</strong>,{' '}
+                        <strong>Direccion</strong>, <strong>Pedido</strong>, Total y Fecha.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      disabled={loadingOrders || syncingOrders}
+                      onClick={() => void fetchAdminOrders()}
+                      title="Actualizar lista de pedidos"
+                      className="p-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-charcoal-black text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-4 h-4 ${loadingOrders ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingOrders || isBusy}
+                      onClick={() => void handleSyncOrdersToSheet()}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      <span>
+                        {syncingOrders
+                          ? 'Enviando...'
+                          : pendingOrdersCount > 0
+                          ? `Enviar ${pendingOrdersCount} a «Pedidos»`
+                          : 'Crear / Verificar pestaña «Pedidos»'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {orders.length === 0 ? (
+                  <div className="rounded-lg bg-warm-cream/70 border border-outline-variant/25 px-3.5 py-3 text-xs text-on-surface-variant">
+                    Aún no hay pedidos capturados en este servidor. Cada vez que un cliente presione{' '}
+                    <strong>Pedir por WhatsApp</strong>, se registrará aquí con su{' '}
+                    <strong>Nombre</strong>, <strong>Dirección</strong> y <strong>Pedido</strong>.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border border-outline-variant/25">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-warm-creamy-surface text-charcoal-black border-b border-outline-variant/25">
+                          <th className="py-2 px-3 font-extrabold">Nombre</th>
+                          <th className="py-2 px-3 font-extrabold">Dirección</th>
+                          <th className="py-2 px-3 font-extrabold">Pedido</th>
+                          <th className="py-2 px-3 font-extrabold text-right">Total</th>
+                          <th className="py-2 px-3 font-extrabold text-center">Hoja</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-outline-variant/20 bg-surface-container-lowest">
+                        {orders.slice(0, 20).map((ord) => (
+                          <tr key={ord.id} className="align-top">
+                            <td className="py-2 px-3 font-bold text-charcoal-black whitespace-nowrap">
+                              {ord.nombre}
+                            </td>
+                            <td className="py-2 px-3 text-on-surface-variant min-w-[150px] max-w-[220px]">
+                              {ord.direccion}
+                            </td>
+                            <td className="py-2 px-3 text-charcoal-black min-w-[180px] max-w-[280px]">
+                              {ord.pedido}
+                            </td>
+                            <td className="py-2 px-3 font-bold text-flame-red text-right whitespace-nowrap tabular-nums">
+                              ${Number(ord.total || 0).toFixed(2)}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              <span
+                                className={`inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  ord.syncedToSheet
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {ord.syncedToSheet ? 'En hoja' : 'Pendiente'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Optional 24/7 Apps Script Automatic Webhook */}
+                <div className="rounded-lg bg-surface-container-low border border-outline-variant/25 px-3 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowWebhookConfig((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold text-charcoal-black cursor-pointer"
+                  >
+                    <span>
+                      Envío automático instantáneo 24/7 (opcional con Google Apps Script)
+                      {(envWebhookConfigured || ordersWebhookUrl) && (
+                        <span className="ml-2 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          Activo
+                        </span>
+                      )}
+                    </span>
+                    {showWebhookConfig ? (
+                      <ChevronUp className="w-4 h-4 text-on-surface-variant flex-shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-on-surface-variant flex-shrink-0" />
+                    )}
+                  </button>
+
+                  {showWebhookConfig && (
+                    <div className="mt-3 space-y-2.5 text-xs text-on-surface-variant">
+                      <p className="leading-relaxed">
+                        Si quieres que cada pedido aparezca al instante en la pestaña{' '}
+                        <strong>Pedidos</strong> sin entrar a <code>/admin</code> (recomendado en Vercel), abre tu Google Sheet →{' '}
+                        <strong>Extensiones → Apps Script</strong>, pega este código, impleméntalo como{' '}
+                        <strong>Aplicación web</strong> (acceso: <em>Cualquier usuario</em>) y pega aquí la URL o en la variable{' '}
+                        <code>GOOGLE_ORDERS_WEBHOOK_URL</code>:
+                      </p>
+
+                      <div className="relative rounded-lg bg-charcoal-black text-warm-cream p-2.5 font-mono text-[11px] overflow-x-auto">
+                        <button
+                          type="button"
+                          onClick={() => copyValue('script', APPS_SCRIPT_ORDERS_SNIPPET)}
+                          className="absolute top-2 right-2 px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[10px] font-sans font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          {copiedKey === 'script' ? (
+                            <Check className="w-3 h-3" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedKey === 'script' ? 'Copiado' : 'Copiar código'}</span>
+                        </button>
+                        <pre className="pr-20 whitespace-pre-wrap">{APPS_SCRIPT_ORDERS_SNIPPET}</pre>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="url"
+                          value={ordersWebhookUrl}
+                          onChange={(e) => setOrdersWebhookUrl(e.target.value)}
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          className="flex-1 px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-xs text-charcoal-black outline-none focus:border-roast-amber"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingWebhook}
+                          onClick={() => void handleSaveOrdersWebhook()}
+                          className="px-3.5 py-2 rounded-lg bg-charcoal-black hover:bg-flame-red text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          {savingWebhook ? 'Guardando...' : 'Guardar Webhook'}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1159,9 +1525,9 @@ export function AdminPage({
                   </h3>
                   <p className="text-xs text-on-surface-variant leading-relaxed">
                     {pendingConfirm.type === 'create' &&
-                      'Se creará la hoja "Pollos Tavos — Menú y Horario" en tu Google Drive con las 5 pestañas y se vinculará en el servidor sin mostrar el enlace a los clientes.'}
+                      'Se creará la hoja "Pollos Tavos — Menú y Horario" en tu Google Drive con las 6 pestañas (incluyendo Pedidos) y se vinculará en el servidor sin mostrar el enlace a los clientes.'}
                     {pendingConfirm.type === 'sync-auth' &&
-                      'Se leerán las 5 pestañas desde Google Sheets y se actualizará el menú visible para tus clientes.'}
+                      'Se leerán las pestañas del catálogo desde Google Sheets y se actualizará el menú visible para tus clientes.'}
                     {pendingConfirm.type === 'unlink' &&
                       'La tienda volverá a mostrar el menú base integrado.'}
                   </p>

@@ -119,3 +119,14 @@ export interface DeliveryFormState {
   phone: string;
   notes: string;
 }
+
+export interface OrderLogRecord {
+  id: string;
+  nombre: string;
+  direccion: string;
+  pedido: string;
+  total: number;
+  deliveryType: DeliveryType;
+  createdAt: string;
+  syncedToSheet: boolean;
+}

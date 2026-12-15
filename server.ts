@@ -13,12 +13,16 @@ import {
   fetchPublicSpreadsheetCatalog,
   getActiveSpreadsheetId,
   getActiveSpreadsheetUrl,
+  getOrdersAdminSnapshot,
   getPublicMenuData,
   getStoredPhotoBinary,
+  markOrdersSynced,
   readState,
+  recordCustomerOrder,
   sanitizePublicCatalog,
   saveStoredMaintenance,
   saveStoredPhoto,
+  setOrdersWebhookUrl,
   verifyFirebaseAdminToken,
   writeState,
 } from './server/sheetsBackend.ts';
@@ -187,6 +191,73 @@ async function startServer() {
     );
     const catalog = await getPublicMenuData(false);
     res.json({ ok: true, maintenance, catalog });
+  });
+
+  // Public customer endpoint: record placed order for "Pedidos" sheet
+  app.post('/api/orders', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      nombre?: unknown;
+      direccion?: unknown;
+      pedido?: unknown;
+      total?: unknown;
+      deliveryType?: unknown;
+    };
+    const result = await recordCustomerOrder(body);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      id: result.record.id,
+      syncedToSheet: result.syncedToSheet,
+    });
+  });
+
+  // Protected admin endpoint: view orders queue & configure automatic Apps Script webhook
+  app.get('/api/admin/orders', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+    res.json({ ok: true, ...getOrdersAdminSnapshot() });
+  });
+
+  app.post('/api/admin/orders', async (req, res) => {
+    const verify = await verifyFirebaseAdminToken(req.headers.authorization);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      action?: unknown;
+      orderIds?: unknown;
+      webhookUrl?: unknown;
+    };
+
+    if (body.action === 'mark-synced') {
+      const orderIds = Array.isArray(body.orderIds)
+        ? body.orderIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      markOrdersSynced(orderIds);
+      res.json({ ok: true, ...getOrdersAdminSnapshot() });
+      return;
+    }
+
+    if (body.action === 'set-webhook') {
+      const urlVal = typeof body.webhookUrl === 'string' ? body.webhookUrl : null;
+      const updated = setOrdersWebhookUrl(urlVal);
+      if (!updated.ok) {
+        res.status(400).json({ error: updated.error });
+        return;
+      }
+      res.json({ ok: true, ...getOrdersAdminSnapshot() });
+      return;
+    }
+
+    res.status(400).json({ error: 'Acción inválida.' });
   });
 
   // Protected admin endpoint: requires verified Firebase Admin token
