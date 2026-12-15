@@ -2,6 +2,7 @@ import {
   getOrdersAdminSnapshot,
   markOrdersSynced,
   setOrdersWebhookUrl,
+  testOrdersWebhookConnection,
   verifyFirebaseAdminToken,
 } from '../../server/sheetsBackend.ts';
 
@@ -14,6 +15,23 @@ interface VercelReq {
 interface VercelRes {
   status: (code: number) => VercelRes;
   json: (body: unknown) => void;
+}
+
+function parseJsonBody(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  if (raw && typeof raw === 'object') {
+    return raw as Record<string, unknown>;
+  }
+  return {};
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -34,11 +52,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   if (req.method === 'POST') {
-    const body = (req.body ?? {}) as {
-      action?: unknown;
-      orderIds?: unknown;
-      webhookUrl?: unknown;
-    };
+    const body = parseJsonBody(req.body);
 
     if (body.action === 'mark-synced') {
       const orderIds = Array.isArray(body.orderIds)
@@ -57,6 +71,27 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         return;
       }
       res.status(200).json({ ok: true, ...getOrdersAdminSnapshot() });
+      return;
+    }
+
+    if (body.action === 'test-webhook') {
+      if (typeof body.webhookUrl === 'string' && body.webhookUrl.trim()) {
+        const saved = setOrdersWebhookUrl(body.webhookUrl);
+        if (!saved.ok) {
+          res.status(400).json({ error: saved.error });
+          return;
+        }
+      }
+      const testResult = await testOrdersWebhookConnection();
+      if (!testResult.ok) {
+        res.status(400).json({ error: testResult.error, ...getOrdersAdminSnapshot() });
+        return;
+      }
+      res.status(200).json({
+        ok: true,
+        usedEnv: testResult.usedEnv,
+        ...getOrdersAdminSnapshot(),
+      });
       return;
     }
 

@@ -97,11 +97,12 @@ const PHOTO_SECTION_TABS: { id: PhotoSection; label: string }[] = [
 
 const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Pedidos') || ss.insertSheet('Pedidos');
+  var sheet = ss.getSheetByName('Pedidos') || ss.getSheetByName('pedidos') || ss.insertSheet('Pedidos');
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']);
   }
-  var data = JSON.parse(e.postData.contents);
+  var raw = e && e.postData && e.postData.contents ? e.postData.contents : '';
+  var data = raw ? JSON.parse(raw) : (e && e.parameter ? e.parameter : {});
   sheet.appendRow([
     data.nombre || '',
     data.direccion || '',
@@ -109,7 +110,7 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
     data.total || '',
     data.fecha || ''
   ]);
-  return ContentService.createTextOutput('OK');
+  return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 }`;
 
 export function AdminPage({
@@ -142,9 +143,11 @@ export function AdminPage({
   const [orders, setOrders] = useState<OrderLogRecord[]>([]);
   const [ordersWebhookUrl, setOrdersWebhookUrl] = useState('');
   const [envWebhookConfigured, setEnvWebhookConfigured] = useState(false);
+  const [lastWebhookError, setLastWebhookError] = useState<string | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [syncingOrders, setSyncingOrders] = useState(false);
   const [savingWebhook, setSavingWebhook] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
   const [showWebhookConfig, setShowWebhookConfig] = useState(false);
 
   const [sheetInput, setSheetInput] = useState('');
@@ -189,11 +192,13 @@ export function AdminPage({
         orders?: OrderLogRecord[];
         webhookUrl?: string | null;
         envWebhookConfigured?: boolean;
+        lastWebhookError?: string | null;
       };
       if (payload.ok && Array.isArray(payload.orders)) {
         setOrders(payload.orders);
         setOrdersWebhookUrl(payload.webhookUrl || '');
         setEnvWebhookConfigured(Boolean(payload.envWebhookConfigured));
+        setLastWebhookError(payload.lastWebhookError || null);
       }
     } catch {
       // Non-fatal
@@ -662,14 +667,16 @@ export function AdminPage({
         ok?: boolean;
         error?: string;
         webhookUrl?: string | null;
+        lastWebhookError?: string | null;
       };
       if (!res.ok || !payload.ok) {
         throw new Error(payload.error || 'No se pudo guardar el webhook.');
       }
       setOrdersWebhookUrl(payload.webhookUrl || '');
+      setLastWebhookError(payload.lastWebhookError || null);
       setStatusMessage(
         payload.webhookUrl
-          ? 'Envío automático 24/7 activado: cada pedido nuevo se enviará directo a tu pestaña "Pedidos".'
+          ? 'URL guardada. Ahora presiona "Probar envío" para verificar que llegue a tu pestaña "Pedidos" (y en Vercel agrégala también en GOOGLE_ORDERS_WEBHOOK_URL + Redeploy).'
           : 'Webhook de envío automático eliminado.'
       );
     } catch (err) {
@@ -678,6 +685,56 @@ export function AdminPage({
       );
     } finally {
       setSavingWebhook(false);
+    }
+  };
+
+  const handleTestOrdersWebhook = async () => {
+    setTestingWebhook(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const idToken = await getFirebaseIdToken();
+      if (!idToken) {
+        throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
+      }
+      const res = await fetch('/api/admin/orders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          action: 'test-webhook',
+          webhookUrl: ordersWebhookUrl.trim(),
+        }),
+      });
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        usedEnv?: boolean;
+        webhookUrl?: string | null;
+        lastWebhookError?: string | null;
+      };
+      setLastWebhookError(payload.lastWebhookError || null);
+      if (payload.webhookUrl !== undefined) {
+        setOrdersWebhookUrl(payload.webhookUrl || '');
+      }
+      if (!res.ok || !payload.ok) {
+        throw new Error(
+          payload.error || 'Google Apps Script no aceptó el envío de prueba.'
+        );
+      }
+      setStatusMessage(
+        payload.usedEnv
+          ? '¡Conexión exitosa con GOOGLE_ORDERS_WEBHOOK_URL! Revisa tu pestaña "Pedidos": ya debe aparecer una fila de prueba.'
+          : '¡Conexión exitosa con tu Apps Script! Ya debe aparecer una fila de prueba en tu pestaña "Pedidos".'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Error al probar el webhook.'
+      );
+    } finally {
+      setTestingWebhook(false);
     }
   };
 
@@ -1267,11 +1324,21 @@ export function AdminPage({
                   </div>
                 </div>
 
+                {lastWebhookError && (
+                  <div className="rounded-lg bg-error-container border border-error/25 px-3.5 py-2.5 flex items-start gap-2 text-xs text-on-error-container font-semibold">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold">Error al enviar pedido automático a Google Sheets:</p>
+                      <p className="mt-0.5 font-normal">{lastWebhookError}</p>
+                    </div>
+                  </div>
+                )}
+
                 {orders.length === 0 ? (
                   <div className="rounded-lg bg-warm-cream/70 border border-outline-variant/25 px-3.5 py-3 text-xs text-on-surface-variant">
-                    Aún no hay pedidos capturados en este servidor. Cada vez que un cliente presione{' '}
-                    <strong>Pedir por WhatsApp</strong>, se registrará aquí con su{' '}
-                    <strong>Nombre</strong>, <strong>Dirección</strong> y <strong>Pedido</strong>.
+                    Aún no hay pedidos capturados en esta instancia. Cada vez que un cliente presione{' '}
+                    <strong>Pedir por WhatsApp</strong>, se registrará aquí y se enviará a tu pestaña{' '}
+                    <strong>Pedidos</strong> si el envío automático está conectado.
                   </div>
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-outline-variant/25">
@@ -1325,11 +1392,19 @@ export function AdminPage({
                     onClick={() => setShowWebhookConfig((v) => !v)}
                     className="w-full flex items-center justify-between gap-2 text-left text-xs font-bold text-charcoal-black cursor-pointer"
                   >
-                    <span>
-                      Envío automático instantáneo 24/7 (opcional con Google Apps Script)
-                      {(envWebhookConfigured || ordersWebhookUrl) && (
-                        <span className="ml-2 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                          Activo
+                    <span className="flex items-center flex-wrap gap-1.5">
+                      <span>Envío automático instantáneo 24/7 (Google Apps Script)</span>
+                      {envWebhookConfigured ? (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                          Variable GOOGLE_ORDERS_WEBHOOK_URL activa
+                        </span>
+                      ) : ordersWebhookUrl ? (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                          Configurado en panel (en Vercel agrega también GOOGLE_ORDERS_WEBHOOK_URL)
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant">
+                          Sin configurar
                         </span>
                       )}
                     </span>
@@ -1343,11 +1418,9 @@ export function AdminPage({
                   {showWebhookConfig && (
                     <div className="mt-3 space-y-2.5 text-xs text-on-surface-variant">
                       <p className="leading-relaxed">
-                        Si quieres que cada pedido aparezca al instante en la pestaña{' '}
-                        <strong>Pedidos</strong> sin entrar a <code>/admin</code> (recomendado en Vercel), abre tu Google Sheet →{' '}
-                        <strong>Extensiones → Apps Script</strong>, pega este código, impleméntalo como{' '}
-                        <strong>Aplicación web</strong> (acceso: <em>Cualquier usuario</em>) y pega aquí la URL o en la variable{' '}
-                        <code>GOOGLE_ORDERS_WEBHOOK_URL</code>:
+                        Abre tu Google Sheet → <strong>Extensiones → Apps Script</strong>, pega este código y guárdalo. Luego ve a{' '}
+                        <strong>Implementar → Nueva implementación → Aplicación web</strong>, elige{' '}
+                        <strong>Ejecutar como: Yo</strong> y <strong>Quién tiene acceso: Cualquier usuario</strong> (muy importante; si dejas «Solo yo», no guardará nada). Pega aquí la URL terminada en <code>/exec</code> y agrégala en Vercel como <code>GOOGLE_ORDERS_WEBHOOK_URL</code> (+ Redeploy):
                       </p>
 
                       <div className="relative rounded-lg bg-charcoal-black text-warm-cream p-2.5 font-mono text-[11px] overflow-x-auto">
@@ -1376,11 +1449,19 @@ export function AdminPage({
                         />
                         <button
                           type="button"
-                          disabled={savingWebhook}
+                          disabled={savingWebhook || testingWebhook}
                           onClick={() => void handleSaveOrdersWebhook()}
                           className="px-3.5 py-2 rounded-lg bg-charcoal-black hover:bg-flame-red text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
                         >
                           {savingWebhook ? 'Guardando...' : 'Guardar Webhook'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={testingWebhook || savingWebhook}
+                          onClick={() => void handleTestOrdersWebhook()}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          {testingWebhook ? 'Probando...' : 'Probar envío'}
                         </button>
                       </div>
                     </div>
@@ -1620,6 +1701,19 @@ export function AdminPage({
                         <span>{copiedKey === 'sheet' ? 'Copiado' : 'Copiar'}</span>
                       </button>
                     )}
+                  </div>
+
+                  <div className="flex items-center justify-between bg-surface-container-lowest px-3 py-2 rounded-lg border border-outline-variant/25 gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-charcoal-black">
+                        GOOGLE_ORDERS_WEBHOOK_URL
+                      </span>
+                      <span className="text-on-surface-variant ml-2 truncate">
+                        {envWebhookConfigured
+                          ? 'Configurada en el servidor'
+                          : ordersWebhookUrl || '(URL /exec de Apps Script)'}
+                      </span>
+                    </div>
                   </div>
                 </div>
                 <p className="text-[11px] text-on-surface-variant">

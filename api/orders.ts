@@ -10,21 +10,38 @@ interface VercelRes {
   json: (body: unknown) => void;
 }
 
+function parseJsonBody(raw: unknown): Record<string, unknown> {
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  if (raw && typeof raw === 'object') {
+    return raw as Record<string, unknown>;
+  }
+  return {};
+}
+
 export default async function handler(req: VercelReq, res: VercelRes) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method Not Allowed' });
     return;
   }
 
-  const body = (req.body ?? {}) as {
-    nombre?: unknown;
-    direccion?: unknown;
-    pedido?: unknown;
-    total?: unknown;
-    deliveryType?: unknown;
-  };
+  const body = parseJsonBody(req.body);
 
-  const result = await recordCustomerOrder(body);
+  const result = await recordCustomerOrder({
+    nombre: body.nombre,
+    direccion: body.direccion,
+    pedido: body.pedido,
+    total: body.total,
+    deliveryType: body.deliveryType,
+  });
   if (!result.ok) {
     res.status(400).json({ ok: false, error: result.error });
     return;

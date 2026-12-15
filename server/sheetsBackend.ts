@@ -803,6 +803,8 @@ export async function verifyFirebaseAdminToken(
 export interface PersistedOrdersState {
   orders: OrderLogRecord[];
   webhookUrl: string | null;
+  lastWebhookError?: string | null;
+  lastWebhookSuccessAt?: string | null;
 }
 
 const MAX_STORED_ORDERS = 200;
@@ -832,6 +834,84 @@ function formatOrderTimestampEsMx(iso: string): string {
   }
 }
 
+async function sendToAppsScriptWebhook(
+  webhookUrl: string,
+  payload: {
+    nombre: string;
+    direccion: string;
+    pedido: string;
+    total: string;
+    fecha: string;
+  }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (/\/dev(?:[/?#]|$)/.test(webhookUrl)) {
+    return {
+      ok: false,
+      error:
+        'Tu URL termina en "/dev" (modo prueba). Debes usar la URL pública "/exec" de Implementar → Nueva implementación.',
+    };
+  }
+
+  try {
+    const hookRes = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(9500),
+    });
+
+    const responseText = await hookRes.text();
+    const finalUrl = hookRes.url || '';
+
+    if (
+      finalUrl.includes('accounts.google.com') ||
+      hookRes.status === 401 ||
+      hookRes.status === 403 ||
+      /<html[\s>]/i.test(responseText)
+    ) {
+      return {
+        ok: false,
+        error:
+          'Google Apps Script pidió iniciar sesión o bloqueó el acceso. En Apps Script ve a Implementar → Administrar implementaciones, cambia "Quién tiene acceso" a "Cualquier usuario" y actualiza la URL.',
+      };
+    }
+
+    if (!hookRes.ok) {
+      return {
+        ok: false,
+        error: `Google Apps Script respondió error HTTP ${hookRes.status}.`,
+      };
+    }
+
+    if (!responseText.trim().toUpperCase().includes('OK')) {
+      return {
+        ok: false,
+        error: `Respuesta inesperada de Apps Script: ${
+          responseText.trim().slice(0, 120) || 'vacía'
+        }`,
+      };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      return {
+        ok: false,
+        error:
+          'Google Apps Script tardó demasiado en responder (timeout). Intenta de nuevo.',
+      };
+    }
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `No se pudo conectar con Google Apps Script: ${err.message}`
+          : 'Error de red al conectar con Google Apps Script.',
+    };
+  }
+}
+
 export function readOrdersState(): PersistedOrdersState {
   if (memoryOrdersCache) return memoryOrdersCache;
   for (const candidate of [LOCAL_ORDERS_FILE, TMP_ORDERS_FILE]) {
@@ -847,14 +927,30 @@ export function readOrdersState(): PersistedOrdersState {
           isValidAppsScriptWebhookUrl(parsed.webhookUrl)
             ? parsed.webhookUrl
             : null;
-        memoryOrdersCache = { orders, webhookUrl };
+        memoryOrdersCache = {
+          orders,
+          webhookUrl,
+          lastWebhookError:
+            typeof parsed.lastWebhookError === 'string'
+              ? parsed.lastWebhookError
+              : null,
+          lastWebhookSuccessAt:
+            typeof parsed.lastWebhookSuccessAt === 'string'
+              ? parsed.lastWebhookSuccessAt
+              : null,
+        };
         return memoryOrdersCache;
       }
     } catch {
       // Try next file
     }
   }
-  memoryOrdersCache = { orders: [], webhookUrl: null };
+  memoryOrdersCache = {
+    orders: [],
+    webhookUrl: null,
+    lastWebhookError: null,
+    lastWebhookSuccessAt: null,
+  };
   return memoryOrdersCache;
 }
 
@@ -881,12 +977,16 @@ export function getOrdersAdminSnapshot(): {
   orders: OrderLogRecord[];
   webhookUrl: string | null;
   envWebhookConfigured: boolean;
+  lastWebhookError: string | null;
+  lastWebhookSuccessAt: string | null;
 } {
   const state = readOrdersState();
   return {
     orders: state.orders,
     webhookUrl: state.webhookUrl,
     envWebhookConfigured: Boolean(getEnvOrdersWebhookUrl()),
+    lastWebhookError: state.lastWebhookError ?? null,
+    lastWebhookSuccessAt: state.lastWebhookSuccessAt ?? null,
   };
 }
 
@@ -933,25 +1033,23 @@ export async function recordCustomerOrder(input: {
   const activeWebhook = getEnvOrdersWebhookUrl() || state.webhookUrl;
 
   let syncedToSheet = false;
+  let lastWebhookError = state.lastWebhookError ?? null;
+  let lastWebhookSuccessAt = state.lastWebhookSuccessAt ?? null;
+
   if (activeWebhook) {
-    try {
-      const hookRes = await fetch(activeWebhook, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nombre,
-          direccion,
-          pedido,
-          total: `$${parsedTotal.toFixed(2)}`,
-          fecha: formatOrderTimestampEsMx(nowIso),
-        }),
-        signal: AbortSignal.timeout(4500),
-      });
-      if (hookRes.ok) {
-        syncedToSheet = true;
-      }
-    } catch {
-      // Keep order queued for manual sync from /admin
+    const hookResult = await sendToAppsScriptWebhook(activeWebhook, {
+      nombre,
+      direccion,
+      pedido,
+      total: `$${parsedTotal.toFixed(2)}`,
+      fecha: formatOrderTimestampEsMx(nowIso),
+    });
+    if (hookResult.ok) {
+      syncedToSheet = true;
+      lastWebhookError = null;
+      lastWebhookSuccessAt = nowIso;
+    } else {
+      lastWebhookError = hookResult.error;
     }
   }
 
@@ -970,9 +1068,52 @@ export async function recordCustomerOrder(input: {
   writeOrdersState({
     ...state,
     orders: nextOrders,
+    lastWebhookError,
+    lastWebhookSuccessAt,
   });
 
   return { ok: true, record, syncedToSheet };
+}
+
+export async function testOrdersWebhookConnection(): Promise<
+  | { ok: true; usedEnv: boolean }
+  | { ok: false; error: string }
+> {
+  const envUrl = getEnvOrdersWebhookUrl();
+  const state = readOrdersState();
+  const activeWebhook = envUrl || state.webhookUrl;
+
+  if (!activeWebhook) {
+    return {
+      ok: false,
+      error:
+        'No hay ninguna URL de Apps Script configurada ni en GOOGLE_ORDERS_WEBHOOK_URL ni en este panel.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const hookResult = await sendToAppsScriptWebhook(activeWebhook, {
+    nombre: 'Prueba Pollos Tavos',
+    direccion: 'Sucursal (Prueba de conexión)',
+    pedido: '1x Prueba de conexión a pestaña Pedidos',
+    total: '$0.00',
+    fecha: formatOrderTimestampEsMx(nowIso),
+  });
+
+  if (!hookResult.ok) {
+    writeOrdersState({
+      ...state,
+      lastWebhookError: hookResult.error,
+    });
+    return { ok: false, error: hookResult.error };
+  }
+
+  writeOrdersState({
+    ...state,
+    lastWebhookError: null,
+    lastWebhookSuccessAt: nowIso,
+  });
+  return { ok: true, usedEnv: Boolean(envUrl) };
 }
 
 export function markOrdersSynced(orderIds: string[]): OrderLogRecord[] {
@@ -1000,6 +1141,7 @@ export function setOrdersWebhookUrl(
     writeOrdersState({
       ...state,
       webhookUrl: null,
+      lastWebhookError: null,
     });
     return { ok: true, webhookUrl: null };
   }
@@ -1012,9 +1154,18 @@ export function setOrdersWebhookUrl(
     };
   }
 
+  if (/\/dev(?:[/?#]|$)/.test(trimmed)) {
+    return {
+      ok: false,
+      error:
+        'Pega la URL de producción que termina en "/exec" (no la de prueba "/dev").',
+    };
+  }
+
   writeOrdersState({
     ...state,
     webhookUrl: trimmed,
+    lastWebhookError: null,
   });
   return { ok: true, webhookUrl: trimmed };
 }

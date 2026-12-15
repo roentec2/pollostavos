@@ -23,6 +23,7 @@ import {
   saveStoredMaintenance,
   saveStoredPhoto,
   setOrdersWebhookUrl,
+  testOrdersWebhookConnection,
   verifyFirebaseAdminToken,
   writeState,
 } from './server/sheetsBackend.ts';
@@ -254,6 +255,27 @@ async function startServer() {
         return;
       }
       res.json({ ok: true, ...getOrdersAdminSnapshot() });
+      return;
+    }
+
+    if (body.action === 'test-webhook') {
+      if (typeof body.webhookUrl === 'string' && body.webhookUrl.trim()) {
+        const saved = setOrdersWebhookUrl(body.webhookUrl);
+        if (!saved.ok) {
+          res.status(400).json({ error: saved.error });
+          return;
+        }
+      }
+      const testResult = await testOrdersWebhookConnection();
+      if (!testResult.ok) {
+        res.status(400).json({ error: testResult.error, ...getOrdersAdminSnapshot() });
+        return;
+      }
+      res.json({
+        ok: true,
+        usedEnv: testResult.usedEnv,
+        ...getOrdersAdminSnapshot(),
+      });
       return;
     }
 
