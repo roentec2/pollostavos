@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   BadgeCheck,
@@ -21,6 +23,19 @@ import { getPromoAvailability, type StoreOpenStatus } from '../lib/storeSchedule
 import { CartItem, DynamicCatalogData, TabId } from '../types';
 import { ResilientImage } from './ResilientImage';
 
+const OPEN_INVITE_MESSAGES = [
+  '¡Pide el tuyo hoy!',
+  '¡Bien calientito!',
+  '¡Toca y ordena!',
+  '¡Te va a encantar!',
+];
+
+const CLOSED_INVITE_MESSAGES = [
+  '¡Mira el menú!',
+  '¡Te esperamos pronto!',
+  '¡Elige tu favorito!',
+];
+
 interface InicioViewProps {
   catalog: DynamicCatalogData;
   openStatus: StoreOpenStatus;
@@ -37,6 +52,23 @@ export function InicioView({
   onAddToCart,
 }: InicioViewProps) {
   const { storeInfo, promoItems } = catalog;
+  const prefersReducedMotion = useReducedMotion();
+  const inviteMessages = openStatus.isOpen
+    ? OPEN_INVITE_MESSAGES
+    : CLOSED_INVITE_MESSAGES;
+  const [inviteIdx, setInviteIdx] = useState(0);
+
+  useEffect(() => {
+    setInviteIdx(0);
+    if (prefersReducedMotion) return;
+    const timer = window.setInterval(() => {
+      setInviteIdx((prev) => (prev + 1) % inviteMessages.length);
+    }, 3400);
+    return () => window.clearInterval(timer);
+  }, [inviteMessages.length, prefersReducedMotion]);
+
+  const currentInviteMessage = inviteMessages[inviteIdx % inviteMessages.length];
+
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
     `${storeInfo.name} ${storeInfo.address}`
   )}`;
@@ -101,15 +133,142 @@ export function InicioView({
               </span>
             </a>
           </div>
-          <div className="relative flex-shrink-0 w-24 h-28 sm:w-32 sm:h-36 lg:w-40 lg:h-48 xl:w-44 xl:h-52 flex items-center justify-center">
-            <div className="absolute inset-2 bg-secondary-fixed/60 rounded-full blur-md" />
-            <ResilientImage
-              src={storeInfo.mascotUrl}
-              alt="Mascota Pollos Tavos con lentes oscuros"
-              className="relative z-10 w-full h-full object-contain filter drop-shadow-md transition-transform duration-200 hover:scale-105"
-              fallbackLabel="Pollos Tavos"
-            />
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('menu-catalogo')}
+            aria-label={
+              openStatus.isOpen
+                ? 'Ver el menú y ordenar con Pollos Tavos'
+                : 'Explorar el menú de Pollos Tavos'
+            }
+            className="group relative flex-shrink-0 flex flex-col items-center justify-end w-[116px] sm:w-36 lg:w-44 xl:w-48 pt-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-flame-red rounded-2xl"
+          >
+            {/* Globo de diálogo animado que invita a comprar */}
+            <div className="relative z-20 mb-1 sm:mb-1.5 min-h-[28px] sm:min-h-[32px] flex items-center justify-center w-full">
+              <AnimatePresence mode="wait">
+                <motion.span
+                  key={currentInviteMessage}
+                  initial={
+                    prefersReducedMotion
+                      ? false
+                      : { opacity: 0, y: 6, scale: 0.88 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, y: -5, scale: 0.9 }
+                  }
+                  transition={{ duration: 0.28, ease: 'easeOut' }}
+                  className="relative inline-flex items-center gap-1 px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl bg-surface-container-lowest border border-flame-red/35 text-flame-red text-[10px] sm:text-[11px] lg:text-xs font-extrabold leading-tight text-center shadow-[0_3px_10px_rgba(193,18,31,0.14)] group-hover:bg-flame-red group-hover:text-white group-hover:border-flame-red transition-colors whitespace-nowrap"
+                >
+                  <Flame className="w-3 h-3 text-roast-amber group-hover:text-secondary-fixed flex-shrink-0 hidden sm:inline" />
+                  <span>{currentInviteMessage}</span>
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-[5px] left-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 bg-surface-container-lowest border-r border-b border-flame-red/35 group-hover:bg-flame-red group-hover:border-flame-red transition-colors"
+                  />
+                </motion.span>
+              </AnimatePresence>
+            </div>
+
+            {/* Mascota con rebote alegre, inclinación y brillo cálido */}
+            <div className="relative w-24 h-28 sm:w-32 sm:h-36 lg:w-40 lg:h-48 xl:w-44 xl:h-52 flex items-center justify-center">
+              <motion.div
+                aria-hidden="true"
+                className="absolute inset-2 bg-secondary-fixed/70 rounded-full blur-md"
+                animate={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        scale: [0.92, 1.12, 0.92],
+                        opacity: [0.55, 0.9, 0.55],
+                      }
+                }
+                transition={{
+                  duration: 2.4,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+              />
+
+              {/* Sombra en el piso sincronizada con el salto */}
+              <motion.div
+                aria-hidden="true"
+                className="absolute bottom-1 left-1/2 -translate-x-1/2 w-14 sm:w-20 lg:w-24 h-2.5 sm:h-3 rounded-full bg-charcoal-black/15 blur-[2px]"
+                animate={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        scaleX: [1, 0.78, 1.05, 0.85, 1],
+                        opacity: [0.22, 0.12, 0.24, 0.14, 0.22],
+                      }
+                }
+                transition={{
+                  duration: 2.6,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
+              />
+
+              <motion.div
+                className="relative z-10 w-full h-full origin-bottom"
+                initial={
+                  prefersReducedMotion
+                    ? false
+                    : { scale: 0.78, y: 18, opacity: 0 }
+                }
+                animate={
+                  prefersReducedMotion
+                    ? { scale: 1, y: 0, opacity: 1 }
+                    : {
+                        scale: 1,
+                        opacity: 1,
+                        y: [0, -10, 0, -5, 0],
+                        rotate: [0, -5, 4, -3, 0],
+                      }
+                }
+                whileHover={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        scale: 1.08,
+                        y: -12,
+                        rotate: [0, -7, 7, -4, 0],
+                        transition: { duration: 0.45 },
+                      }
+                }
+                whileTap={
+                  prefersReducedMotion ? undefined : { scale: 0.94, y: -2 }
+                }
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0.2 }
+                    : {
+                        scale: { duration: 0.45, ease: 'easeOut' },
+                        opacity: { duration: 0.35 },
+                        y: {
+                          duration: 2.6,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        },
+                        rotate: {
+                          duration: 2.6,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        },
+                      }
+                }
+              >
+                <ResilientImage
+                  src={storeInfo.mascotUrl}
+                  alt="Mascota Pollos Tavos con lentes oscuros invitándote a ordenar"
+                  className="w-full h-full object-contain filter drop-shadow-md"
+                  fallbackLabel="Pollos Tavos"
+                />
+              </motion.div>
+            </div>
+          </button>
         </section>
       </div>
 
