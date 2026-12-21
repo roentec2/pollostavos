@@ -33,6 +33,8 @@ import {
   getAccessToken,
   getFirebaseIdToken,
   googleSignIn,
+  googleSignInWithRedirect,
+  isEmbeddedInIframe,
   logout,
 } from '../lib/firebaseAuth';
 import {
@@ -324,6 +326,8 @@ export function AdminPage({
       const res = await googleSignIn();
       if (res) {
         onAuthChange(res.user, true);
+      } else {
+        setStatusMessage('Redirigiendo a Google para iniciar sesión...');
       }
     } catch (err) {
       setErrorMessage(
@@ -332,6 +336,23 @@ export function AdminPage({
           : 'No se pudo iniciar sesión con Google.'
       );
     } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleGoogleRedirectSignIn = async () => {
+    setErrorMessage(null);
+    setStatusMessage('Redirigiendo a Google para iniciar sesión...');
+    setIsBusy(true);
+    try {
+      await googleSignInWithRedirect();
+    } catch (err) {
+      setStatusMessage(null);
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo iniciar sesión con redirección.'
+      );
       setIsBusy(false);
     }
   };
@@ -391,8 +412,12 @@ export function AdminPage({
 
     try {
       const token = await ensureSheetsToken();
+      if (!token) {
+        setStatusMessage('Redirigiendo a Google para autorizar acceso...');
+        return;
+      }
       const idToken = await getFirebaseIdToken();
-      if (!token || !idToken) {
+      if (!idToken) {
         throw new Error('Vuelve a iniciar sesión con Google para crear la hoja.');
       }
 
@@ -584,8 +609,12 @@ export function AdminPage({
 
     try {
       const token = await ensureSheetsToken();
+      if (!token) {
+        setStatusMessage('Redirigiendo a Google para autorizar acceso...');
+        return;
+      }
       const idToken = await getFirebaseIdToken();
-      if (!token || !idToken) {
+      if (!idToken) {
         throw new Error(
           'Vuelve a iniciar sesión con Google para escribir en tu hoja.'
         );
@@ -1041,6 +1070,18 @@ export function AdminPage({
                 </svg>
                 <span>Sign in with Google</span>
               </button>
+              {!isEmbeddedInIframe() && (
+                <div>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={handleGoogleRedirectSignIn}
+                    className="text-xs font-bold text-roast-amber hover:text-flame-red underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                  >
+                    ¿Tu navegador bloqueó la ventana? Entrar sin ventana emergente
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

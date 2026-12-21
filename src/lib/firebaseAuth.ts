@@ -1,9 +1,11 @@
 import { initializeApp, getApps } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -36,13 +38,68 @@ const provider = new GoogleAuthProvider();
 SCOPES.forEach((scope) => provider.addScope(scope));
 
 let isSigningIn = false;
+let redirectResultHandled = false;
 // In-memory cache ONLY (never stored in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
+
+export const isEmbeddedInIframe = (): boolean => {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+};
+
+export const formatFirebaseAuthError = (error: unknown): string => {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+
+  if (code === 'auth/popup-blocked') {
+    return 'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio o usa la opción "Entrar sin ventana emergente".';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Cerraste la ventana de inicio de sesión antes de completar el acceso.';
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return 'Se canceló la ventana anterior de inicio de sesión. Intenta de nuevo.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Este dominio aún no está autorizado en Firebase Authentication → Settings → Authorized domains.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Error de conexión al iniciar sesión con Google. Revisa tu internet e intenta de nuevo.';
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Tu navegador tiene bloqueadas las cookies o almacenamiento necesario para iniciar sesión con Google.';
+  }
+
+  return error instanceof Error
+    ? error.message
+    : 'No se pudo iniciar sesión con Google.';
+};
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
 ) => {
+  if (!redirectResultHandled) {
+    redirectResultHandled = true;
+    void getRedirectResult(auth)
+      .then((result) => {
+        if (!result) return;
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          cachedAccessToken = credential.accessToken;
+        }
+        onAuthSuccess?.(result.user, cachedAccessToken);
+      })
+      .catch((error) => {
+        console.error('Google redirect sign-in error:', formatFirebaseAuthError(error));
+      });
+  }
+
   return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
       if (cachedAccessToken) {
@@ -55,6 +112,11 @@ export const initAuth = (
       onAuthFailure?.();
     }
   });
+};
+
+export const googleSignInWithRedirect = async (): Promise<void> => {
+  isSigningIn = true;
+  await signInWithRedirect(auth, provider);
 };
 
 export const googleSignIn = async (): Promise<{
@@ -72,6 +134,28 @@ export const googleSignIn = async (): Promise<{
     cachedAccessToken = credential.accessToken;
     const idToken = await result.user.getIdToken();
     return { user: result.user, accessToken: cachedAccessToken, idToken };
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+
+    if (
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment') &&
+      !isEmbeddedInIframe()
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+
+    if (code === 'auth/popup-blocked' && isEmbeddedInIframe()) {
+      throw new Error(
+        'El navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio o abre la aplicación en una pestaña nueva.'
+      );
+    }
+
+    throw new Error(formatFirebaseAuthError(error));
   } finally {
     isSigningIn = false;
   }
