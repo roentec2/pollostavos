@@ -24,7 +24,10 @@ import {
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
-import { buildDeliveryRouteUrl } from '../lib/routeUrl';
+import {
+  buildDeliveryRouteUrl,
+  formatStoreRouteOrigin,
+} from '../lib/routeUrl';
 import type { StoreOpenStatus } from '../lib/storeSchedule';
 import {
   CartItem,
@@ -126,8 +129,12 @@ export function OrderView({
 
   const deliveryRouteUrl = useMemo(() => {
     if (deliveryType !== 'delivery' || !form.address.trim()) return '';
-    return buildDeliveryRouteUrl(storeInfo.address, form.address);
-  }, [deliveryType, storeInfo.address, form.address]);
+    const origin = formatStoreRouteOrigin(
+      storeInfo.address,
+      storeInfo.routeOrigin
+    );
+    return buildDeliveryRouteUrl(origin, form.address);
+  }, [deliveryType, storeInfo.address, storeInfo.routeOrigin, form.address]);
 
   const whatsappText = useMemo(() => {
     const itemsLines = items
@@ -576,7 +583,7 @@ export function OrderView({
                         setForm((prev) => ({ ...prev, address: e.target.value }));
                         if (validationError) setValidationError(null);
                       }}
-                      placeholder="Ej. Hacienda la palma 101A Col. Rincon de la Hacienda"
+                      placeholder="Ej. Hacienda La Palma 101A, Col. Rincón de la Hacienda, C.P. 67168"
                       className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
                     />
                   </label>

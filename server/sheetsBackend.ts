@@ -11,6 +11,7 @@ import type { RawSheetTables } from '../src/data/menuData.ts';
 import { applyPhotoOverridesToCatalog } from '../src/lib/photoSlots.ts';
 import {
   buildDeliveryRouteUrl,
+  formatStoreRouteOrigin,
   sanitizeDeliveryRouteUrl,
 } from '../src/lib/routeUrl.ts';
 import type {
@@ -1037,9 +1038,11 @@ export async function recordCustomerOrder(input: {
   let rutaUrl = sanitizeDeliveryRouteUrl(input.rutaUrl);
   if (!rutaUrl && deliveryType === 'delivery') {
     const destOnly = direccion.split(' · Ref:')[0].split(' · Tel:')[0].trim();
-    const originAddress =
-      readState().cachedCatalog?.storeInfo?.address ||
-      DEFAULT_CATALOG_DATA.storeInfo.address;
+    const cachedStore = readState().cachedCatalog?.storeInfo;
+    const originAddress = formatStoreRouteOrigin(
+      cachedStore?.address || DEFAULT_CATALOG_DATA.storeInfo.address,
+      cachedStore?.routeOrigin
+    );
     rutaUrl = buildDeliveryRouteUrl(originAddress, destOnly);
   }
   if (deliveryType !== 'delivery') {

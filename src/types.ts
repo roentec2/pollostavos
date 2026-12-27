@@ -51,6 +51,7 @@ export interface StoreInfo {
   since: string;
   location: string;
   address: string;
+  routeOrigin?: string;
   phoneDisplay: string;
   phoneHref: string;
   whatsappNumber: string;
