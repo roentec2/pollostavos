@@ -14,7 +14,6 @@ export const BRAND_INFO: StoreInfo = {
   location: 'Guadalupe, N.L.',
   address:
     'Hacienda La Palma 101A, Col. Rincón de la Hacienda, C.P. 67168, Guadalupe, Nuevo León, México',
-  routeOrigin: '',
   phoneDisplay: '81.1273.5442',
   phoneHref: 'tel:8112735442',
   whatsappNumber: '528112735442',
@@ -430,17 +429,12 @@ export function buildSheetSeedData(catalog: DynamicCatalogData) {
     ['Horario Domicilio', catalog.storeInfo.deliveryHours, 'Horario de reparto a domicilio'],
     ['Costo Envio', catalog.storeInfo.deliveryFee, 'Costo de envío a domicilio en MXN'],
     ['Direccion', catalog.storeInfo.address, 'Dirección de la sucursal'],
-    [
-      'Coordenadas Mapa',
-      catalog.storeInfo.routeOrigin || '',
-      'Opcional: lat,lng exactos desde Google Maps para el origen de la ruta',
-    ],
     ['Telefono', catalog.storeInfo.phoneDisplay, 'Teléfono y WhatsApp de pedidos'],
     ['Aviso Promociones', catalog.storeInfo.promoNotice, 'Guarniciones incluidas en promos'],
   ];
 
   const pedidosRows: (string | number)[][] = [
-    ['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa'],
+    ['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha'],
   ];
 
   return {
@@ -646,9 +640,7 @@ export function parseSheetTablesToCatalog(
         const fee = Number(val.replace(/[^0-9.]/g, ''));
         if (Number.isFinite(fee) && fee >= 0) base.storeInfo.deliveryFee = fee;
       } else if (key.includes('direccion')) base.storeInfo.address = val;
-      else if (key.includes('coordenada') || key.includes('origen')) {
-        base.storeInfo.routeOrigin = val;
-      } else if (key.includes('telefono')) {
+      else if (key.includes('telefono')) {
         base.storeInfo.phoneDisplay = val;
         const digits = val.replace(/\D/g, '');
         if (digits.length >= 10) {

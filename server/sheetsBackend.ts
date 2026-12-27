@@ -9,11 +9,6 @@ import {
 } from '../src/data/menuData.ts';
 import type { RawSheetTables } from '../src/data/menuData.ts';
 import { applyPhotoOverridesToCatalog } from '../src/lib/photoSlots.ts';
-import {
-  buildDeliveryRouteUrl,
-  formatStoreRouteOrigin,
-  sanitizeDeliveryRouteUrl,
-} from '../src/lib/routeUrl.ts';
 import type {
   DeliveryType,
   DynamicCatalogData,
@@ -847,7 +842,6 @@ async function sendToAppsScriptWebhook(
     pedido: string;
     total: string;
     fecha: string;
-    rutaUrl: string;
   }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (/\/dev(?:[/?#]|$)/.test(webhookUrl)) {
@@ -1002,7 +996,6 @@ export async function recordCustomerOrder(input: {
   pedido?: unknown;
   total?: unknown;
   deliveryType?: unknown;
-  rutaUrl?: unknown;
 }): Promise<
   | { ok: true; record: OrderLogRecord; syncedToSheet: boolean }
   | { ok: false; error: string }
@@ -1035,20 +1028,6 @@ export async function recordCustomerOrder(input: {
   const deliveryType: DeliveryType =
     input.deliveryType === 'delivery' ? 'delivery' : 'pickup';
 
-  let rutaUrl = sanitizeDeliveryRouteUrl(input.rutaUrl);
-  if (!rutaUrl && deliveryType === 'delivery') {
-    const destOnly = direccion.split(' · Ref:')[0].split(' · Tel:')[0].trim();
-    const cachedStore = readState().cachedCatalog?.storeInfo;
-    const originAddress = formatStoreRouteOrigin(
-      cachedStore?.address || DEFAULT_CATALOG_DATA.storeInfo.address,
-      cachedStore?.routeOrigin
-    );
-    rutaUrl = buildDeliveryRouteUrl(originAddress, destOnly);
-  }
-  if (deliveryType !== 'delivery') {
-    rutaUrl = '';
-  }
-
   const nowIso = new Date().toISOString();
   const state = readOrdersState();
   const activeWebhook = getEnvOrdersWebhookUrl() || state.webhookUrl;
@@ -1064,7 +1043,6 @@ export async function recordCustomerOrder(input: {
       pedido,
       total: `$${parsedTotal.toFixed(2)}`,
       fecha: formatOrderTimestampEsMx(nowIso),
-      rutaUrl,
     });
     if (hookResult.ok) {
       syncedToSheet = true;
@@ -1082,7 +1060,6 @@ export async function recordCustomerOrder(input: {
     pedido,
     total: Math.round(parsedTotal * 100) / 100,
     deliveryType,
-    ...(rutaUrl ? { rutaUrl } : {}),
     createdAt: nowIso,
     syncedToSheet,
   };
@@ -1121,7 +1098,6 @@ export async function testOrdersWebhookConnection(): Promise<
     pedido: '1x Prueba de conexión a pestaña Pedidos',
     total: '$0.00',
     fecha: formatOrderTimestampEsMx(nowIso),
-    rutaUrl: '',
   });
 
   if (!hookResult.ok) {

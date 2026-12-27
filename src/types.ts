@@ -51,7 +51,6 @@ export interface StoreInfo {
   since: string;
   location: string;
   address: string;
-  routeOrigin?: string;
   phoneDisplay: string;
   phoneHref: string;
   whatsappNumber: string;
@@ -126,7 +125,6 @@ export interface OrderLogRecord {
   pedido: string;
   total: number;
   deliveryType: DeliveryType;
-  rutaUrl?: string;
   createdAt: string;
   syncedToSheet: boolean;
 }

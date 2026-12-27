@@ -330,12 +330,12 @@ export async function syncOrdersToGoogleSheet(
     tabTitle = 'Pedidos';
 
     await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/'Pedidos'!A1:F1?valueInputOption=USER_ENTERED`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/'Pedidos'!A1:E1?valueInputOption=USER_ENTERED`,
       {
         method: 'PUT',
         headers,
         body: JSON.stringify({
-          values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa']],
+          values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']],
         }),
       }
     );
@@ -372,7 +372,7 @@ export async function syncOrdersToGoogleSheet(
                     sheetId: newSheetId,
                     dimension: 'COLUMNS',
                     startIndex: 0,
-                    endIndex: 6,
+                    endIndex: 5,
                   },
                 },
               },
@@ -382,10 +382,10 @@ export async function syncOrdersToGoogleSheet(
       ).catch(() => {});
     }
   } else {
-    // Ensure header row exists (and append Ruta_Mapa header in F1 if missing on older 5-col tabs)
+    // Ensure header row exists
     const checkHeaderRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-        `'${tabTitle}'!A1:F1`
+        `'${tabTitle}'!A1:E1`
       )}`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
@@ -393,30 +393,16 @@ export async function syncOrdersToGoogleSheet(
       const checkJson = (await checkHeaderRes.json()) as {
         values?: string[][];
       };
-      const headerRow = checkJson.values?.[0] || [];
-      if (headerRow.length === 0) {
+      if (!checkJson.values || checkJson.values.length === 0) {
         await fetch(
           `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-            `'${tabTitle}'!A1:F1`
+            `'${tabTitle}'!A1:E1`
           )}?valueInputOption=USER_ENTERED`,
           {
             method: 'PUT',
             headers,
             body: JSON.stringify({
-              values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa']],
-            }),
-          }
-        );
-      } else if (!String(headerRow[5] ?? '').trim()) {
-        await fetch(
-          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
-            `'${tabTitle}'!F1`
-          )}?valueInputOption=USER_ENTERED`,
-          {
-            method: 'PUT',
-            headers,
-            body: JSON.stringify({
-              values: [['Ruta_Mapa']],
+              values: [['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']],
             }),
           }
         );
@@ -435,7 +421,6 @@ export async function syncOrdersToGoogleSheet(
     order.pedido,
     `$${Number(order.total || 0).toFixed(2)}`,
     formatOrderTimestamp(order.createdAt),
-    order.rutaUrl || '',
   ]);
 
   const appendRes = await fetch(

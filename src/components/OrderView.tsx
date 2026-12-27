@@ -8,7 +8,6 @@ import {
   Coins,
   Copy,
   CreditCard,
-  ExternalLink,
   Info,
   Landmark,
   MapPin,
@@ -24,10 +23,6 @@ import {
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
-import {
-  buildDeliveryRouteUrl,
-  formatStoreRouteOrigin,
-} from '../lib/routeUrl';
 import type { StoreOpenStatus } from '../lib/storeSchedule';
 import {
   CartItem,
@@ -127,15 +122,6 @@ export function OrderView({
     return `${deliveryLabel} · Efectivo (Pagas con $${parsedCash.toFixed(2)} · Cambio: $${changeDue.toFixed(2)} MXN)`;
   }, [deliveryType, paymentMethod, cashInsufficient, parsedCash, total, changeDue]);
 
-  const deliveryRouteUrl = useMemo(() => {
-    if (deliveryType !== 'delivery' || !form.address.trim()) return '';
-    const origin = formatStoreRouteOrigin(
-      storeInfo.address,
-      storeInfo.routeOrigin
-    );
-    return buildDeliveryRouteUrl(origin, form.address);
-  }, [deliveryType, storeInfo.address, storeInfo.routeOrigin, form.address]);
-
   const whatsappText = useMemo(() => {
     const itemsLines = items
       .map((it) => `• ${it.qty}x ${it.name} ($${(it.price * it.qty).toFixed(2)})`)
@@ -152,9 +138,6 @@ export function OrderView({
       }
       if (form.phone.trim()) {
         msg += `📞 *Teléfono:* ${form.phone.trim()}\n`;
-      }
-      if (deliveryRouteUrl) {
-        msg += `🧭 *Ruta en Google Maps:* ${deliveryRouteUrl}\n`;
       }
       msg += `🛵 *Envío:* $${storeInfo.deliveryFee.toFixed(2)} MXN\n`;
     } else {
@@ -180,7 +163,6 @@ export function OrderView({
   }, [
     items,
     deliveryType,
-    deliveryRouteUrl,
     form,
     storeInfo.deliveryFee,
     storeInfo.address,
@@ -280,7 +262,6 @@ export function OrderView({
         pedido,
         total,
         deliveryType,
-        ...(deliveryRouteUrl ? { rutaUrl: deliveryRouteUrl } : {}),
       }),
     }).catch(() => {
       // Non-blocking: never interrupt the customer's WhatsApp order flow
@@ -632,24 +613,11 @@ export function OrderView({
                   </label>
                 </div>
 
-                <div className="bg-secondary-fixed-dim/20 p-2 rounded-lg flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-1.5 min-w-0">
-                    <Bike className="w-4 h-4 text-roast-amber flex-shrink-0 mt-0.5" />
-                    <p className="text-[11px] text-on-surface-variant leading-tight">
-                      Reparto rápido y calientito (Guadalupe, N.L. y áreas cercanas).
-                    </p>
-                  </div>
-                  {deliveryRouteUrl && (
-                    <a
-                      href={deliveryRouteUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-roast-amber hover:text-flame-red hover:underline whitespace-nowrap shrink-0 mt-0.5"
-                    >
-                      <span>Ver ruta</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
+                <div className="bg-secondary-fixed-dim/20 p-2 rounded-lg flex items-start gap-1.5">
+                  <Bike className="w-4 h-4 text-roast-amber flex-shrink-0 mt-0.5" />
+                  <p className="text-[11px] text-on-surface-variant leading-tight">
+                    Reparto rápido y calientito (Guadalupe, N.L. y áreas cercanas).
+                  </p>
                 </div>
               </div>
             ) : (

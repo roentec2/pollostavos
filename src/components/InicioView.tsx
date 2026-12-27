@@ -19,7 +19,6 @@ import {
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
-import { formatStoreRouteOrigin } from '../lib/routeUrl';
 import { getPromoAvailability, type StoreOpenStatus } from '../lib/storeSchedule';
 import { CartItem, DynamicCatalogData, TabId } from '../types';
 import { ResilientImage } from './ResilientImage';
@@ -71,7 +70,7 @@ export function InicioView({
   const currentInviteMessage = inviteMessages[inviteIdx % inviteMessages.length];
 
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    formatStoreRouteOrigin(storeInfo.address, storeInfo.routeOrigin)
+    storeInfo.address
   )}`;
 
   return (

@@ -202,7 +202,6 @@ async function startServer() {
       pedido?: unknown;
       total?: unknown;
       deliveryType?: unknown;
-      rutaUrl?: unknown;
     };
     const result = await recordCustomerOrder(body);
     if (!result.ok) {

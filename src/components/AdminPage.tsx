@@ -104,9 +104,7 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Pedidos') || ss.getSheetByName('pedidos') || ss.insertSheet('Pedidos');
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa']);
-  } else if (!String(sheet.getRange(1, 6).getValue() || '').trim()) {
-    sheet.getRange(1, 6).setValue('Ruta_Mapa');
+    sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']);
   }
   var raw = e && e.postData && e.postData.contents ? e.postData.contents : '';
   var data = raw ? JSON.parse(raw) : (e && e.parameter ? e.parameter : {});
@@ -115,8 +113,7 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
     data.direccion || '',
     data.pedido || '',
     data.total || '',
-    data.fecha || '',
-    data.rutaUrl || ''
+    data.fecha || ''
   ]);
   return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 }`;
@@ -669,7 +666,7 @@ export function AdminPage({
         );
       } else if (result.tabCreated) {
         setStatusMessage(
-          `Se creó la pestaña "${result.tabTitle}" (Nombre, Direccion, Pedido, Total, Fecha, Ruta_Mapa) en tu Google Sheet.`
+          `Se creó la pestaña "${result.tabTitle}" (Nombre, Direccion, Pedido, Total, Fecha) en tu Google Sheet.`
         );
       } else if (result.syncedIds.length > 0) {
         setStatusMessage(
@@ -1367,8 +1364,7 @@ export function AdminPage({
                       </div>
                       <p className="text-xs text-on-surface-variant mt-0.5">
                         Columnas en Google Sheets: <strong>Nombre</strong>,{' '}
-                        <strong>Direccion</strong>, <strong>Pedido</strong>, Total, Fecha y{' '}
-                        <strong>Ruta_Mapa</strong>.
+                        <strong>Direccion</strong>, <strong>Pedido</strong>, Total y Fecha.
                       </p>
                     </div>
                   </div>
@@ -1428,7 +1424,6 @@ export function AdminPage({
                           <th className="py-2 px-3 font-extrabold">Dirección</th>
                           <th className="py-2 px-3 font-extrabold">Pedido</th>
                           <th className="py-2 px-3 font-extrabold text-right">Total</th>
-                          <th className="py-2 px-3 font-extrabold text-center">Ruta</th>
                           <th className="py-2 px-3 font-extrabold text-center">Hoja</th>
                         </tr>
                       </thead>
@@ -1446,21 +1441,6 @@ export function AdminPage({
                             </td>
                             <td className="py-2 px-3 font-bold text-flame-red text-right whitespace-nowrap tabular-nums">
                               ${Number(ord.total || 0).toFixed(2)}
-                            </td>
-                            <td className="py-2 px-3 text-center whitespace-nowrap">
-                              {ord.rutaUrl ? (
-                                <a
-                                  href={ord.rutaUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-roast-amber hover:text-flame-red hover:underline"
-                                >
-                                  <span>Ver ruta</span>
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                              ) : (
-                                <span className="text-[11px] text-outline">—</span>
-                              )}
                             </td>
                             <td className="py-2 px-3 text-center whitespace-nowrap">
                               <span
