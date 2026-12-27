@@ -8,6 +8,7 @@ import {
   Coins,
   Copy,
   CreditCard,
+  ExternalLink,
   Info,
   Landmark,
   MapPin,
@@ -23,6 +24,7 @@ import {
   UtensilsCrossed,
   Zap,
 } from 'lucide-react';
+import { buildDeliveryRouteUrl } from '../lib/routeUrl';
 import type { StoreOpenStatus } from '../lib/storeSchedule';
 import {
   CartItem,
@@ -62,7 +64,7 @@ export function OrderView({
     phone: '',
     notes: '',
   });
-  const [copiedClabe, setCopiedClabe] = useState(false);
+  const [copiedDebitCard, setCopiedDebitCard] = useState(false);
   const [copiedOrder, setCopiedOrder] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const customerNameInputRef = useRef<HTMLInputElement | null>(null);
@@ -122,6 +124,11 @@ export function OrderView({
     return `${deliveryLabel} · Efectivo (Pagas con $${parsedCash.toFixed(2)} · Cambio: $${changeDue.toFixed(2)} MXN)`;
   }, [deliveryType, paymentMethod, cashInsufficient, parsedCash, total, changeDue]);
 
+  const deliveryRouteUrl = useMemo(() => {
+    if (deliveryType !== 'delivery' || !form.address.trim()) return '';
+    return buildDeliveryRouteUrl(storeInfo.address, form.address);
+  }, [deliveryType, storeInfo.address, form.address]);
+
   const whatsappText = useMemo(() => {
     const itemsLines = items
       .map((it) => `• ${it.qty}x ${it.name} ($${(it.price * it.qty).toFixed(2)})`)
@@ -138,6 +145,9 @@ export function OrderView({
       }
       if (form.phone.trim()) {
         msg += `📞 *Teléfono:* ${form.phone.trim()}\n`;
+      }
+      if (deliveryRouteUrl) {
+        msg += `🧭 *Ruta en Google Maps:* ${deliveryRouteUrl}\n`;
       }
       msg += `🛵 *Envío:* $${storeInfo.deliveryFee.toFixed(2)} MXN\n`;
     } else {
@@ -163,6 +173,7 @@ export function OrderView({
   }, [
     items,
     deliveryType,
+    deliveryRouteUrl,
     form,
     storeInfo.deliveryFee,
     storeInfo.address,
@@ -177,11 +188,12 @@ export function OrderView({
     whatsappText
   )}`;
 
-  const handleCopyClabe = async () => {
+  const handleCopyDebitCard = async () => {
     try {
-      await navigator.clipboard?.writeText(storeInfo.bank.clabeCopy);
-      setCopiedClabe(true);
-      setTimeout(() => setCopiedClabe(false), 2000);
+      const digitsOnly = storeInfo.bank.debitCard.replace(/\D/g, '');
+      await navigator.clipboard?.writeText(digitsOnly || storeInfo.bank.debitCard);
+      setCopiedDebitCard(true);
+      setTimeout(() => setCopiedDebitCard(false), 2000);
     } catch {
       // Ignore if clipboard unavailable
     }
@@ -261,6 +273,7 @@ export function OrderView({
         pedido,
         total,
         deliveryType,
+        ...(deliveryRouteUrl ? { rutaUrl: deliveryRouteUrl } : {}),
       }),
     }).catch(() => {
       // Non-blocking: never interrupt the customer's WhatsApp order flow
@@ -612,11 +625,24 @@ export function OrderView({
                   </label>
                 </div>
 
-                <div className="bg-secondary-fixed-dim/20 p-2 rounded-lg flex items-start gap-1.5">
-                  <Bike className="w-4 h-4 text-roast-amber flex-shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-on-surface-variant leading-tight">
-                    Reparto rápido y calientito (Guadalupe, N.L. y áreas cercanas).
-                  </p>
+                <div className="bg-secondary-fixed-dim/20 p-2 rounded-lg flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-1.5 min-w-0">
+                    <Bike className="w-4 h-4 text-roast-amber flex-shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-on-surface-variant leading-tight">
+                      Reparto rápido y calientito (Guadalupe, N.L. y áreas cercanas).
+                    </p>
+                  </div>
+                  {deliveryRouteUrl && (
+                    <a
+                      href={deliveryRouteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-roast-amber hover:text-flame-red hover:underline whitespace-nowrap shrink-0 mt-0.5"
+                    >
+                      <span>Ver ruta</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
               </div>
             ) : (
@@ -874,18 +900,18 @@ export function OrderView({
                   <div className="flex justify-between items-center bg-warm-cream p-2 rounded-lg gap-2">
                     <div className="flex flex-col min-w-0">
                       <span className="text-[10px] text-on-surface-variant leading-none">
-                        CLABE Interbancaria:
+                        Tarjeta de Débito:
                       </span>
                       <span className="font-bold text-charcoal-black tracking-wide text-xs sm:text-[13px] tabular-nums mt-0.5 break-all">
-                        {storeInfo.bank.clabeDisplay}
+                        {storeInfo.bank.debitCard}
                       </span>
                     </div>
                     <button
                       type="button"
-                      onClick={handleCopyClabe}
+                      onClick={handleCopyDebitCard}
                       className="min-h-[40px] px-3 py-1.5 rounded-lg bg-secondary-fixed/50 text-secondary hover:bg-secondary-fixed text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      {copiedClabe ? (
+                      {copiedDebitCard ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
                           <span>¡Copiado!</span>
@@ -897,12 +923,6 @@ export function OrderView({
                         </>
                       )}
                     </button>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-on-surface-variant">Tarjeta Débito:</span>
-                    <span className="font-semibold text-charcoal-black tabular-nums">
-                      {storeInfo.bank.debitCard}
-                    </span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-on-surface-variant">Concepto / Referencia:</span>

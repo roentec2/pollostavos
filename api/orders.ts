@@ -41,6 +41,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     pedido: body.pedido,
     total: body.total,
     deliveryType: body.deliveryType,
+    rutaUrl: body.rutaUrl,
   });
   if (!result.ok) {
     res.status(400).json({ ok: false, error: result.error });

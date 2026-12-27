@@ -41,6 +41,7 @@ let isSigningIn = false;
 let redirectResultHandled = false;
 // In-memory cache ONLY (never stored in localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
+const REDIRECT_PENDING_KEY = 'pollos_tavos_google_redirect_pending';
 
 export const isEmbeddedInIframe = (): boolean => {
   try {
@@ -50,6 +51,35 @@ export const isEmbeddedInIframe = (): boolean => {
   }
 };
 
+export const isSameOriginAuthDomain = (): boolean => {
+  try {
+    return window.location.hostname === firebaseConfig.authDomain;
+  } catch {
+    return false;
+  }
+};
+
+const markRedirectPending = () => {
+  try {
+    sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const consumeRedirectPending = (): boolean => {
+  try {
+    const val = sessionStorage.getItem(REDIRECT_PENDING_KEY);
+    if (val) {
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      return true;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+};
+
 export const formatFirebaseAuthError = (error: unknown): string => {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -57,7 +87,7 @@ export const formatFirebaseAuthError = (error: unknown): string => {
       : '';
 
   if (code === 'auth/popup-blocked') {
-    return 'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio o usa la opción "Entrar sin ventana emergente".';
+    return 'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio y vuelve a pulsar «Sign in with Google».';
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Cerraste la ventana de inicio de sesión antes de completar el acceso.';
@@ -80,23 +110,43 @@ export const formatFirebaseAuthError = (error: unknown): string => {
     : 'No se pudo iniciar sesión con Google.';
 };
 
+export class AuthPopupBlockedError extends Error {
+  code = 'auth/popup-blocked';
+  constructor(message: string) {
+    super(message);
+    this.name = 'AuthPopupBlockedError';
+  }
+}
+
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string | null) => void,
-  onAuthFailure?: () => void
+  onAuthFailure?: () => void,
+  onRedirectError?: (message: string) => void
 ) => {
   if (!redirectResultHandled) {
     redirectResultHandled = true;
+    const wasRedirectPending = consumeRedirectPending();
+
     void getRedirectResult(auth)
       .then((result) => {
-        if (!result) return;
-        const credential = GoogleAuthProvider.credentialFromResult(result);
-        if (credential?.accessToken) {
-          cachedAccessToken = credential.accessToken;
+        if (result) {
+          const credential = GoogleAuthProvider.credentialFromResult(result);
+          if (credential?.accessToken) {
+            cachedAccessToken = credential.accessToken;
+          }
+          onAuthSuccess?.(result.user, cachedAccessToken);
+          return;
         }
-        onAuthSuccess?.(result.user, cachedAccessToken);
+        if (wasRedirectPending && !auth.currentUser) {
+          onRedirectError?.(
+            'Tu navegador bloqueó las cookies entre sitios al regresar de Google y por eso volviste al inicio de sesión. Permite las ventanas emergentes (popups) para este sitio en tu navegador y pulsa «Sign in with Google».'
+          );
+        }
       })
       .catch((error) => {
-        console.error('Google redirect sign-in error:', formatFirebaseAuthError(error));
+        const message = formatFirebaseAuthError(error);
+        console.error('Google redirect sign-in error:', message);
+        onRedirectError?.(message);
       });
   }
 
@@ -116,6 +166,7 @@ export const initAuth = (
 
 export const googleSignInWithRedirect = async (): Promise<void> => {
   isSigningIn = true;
+  markRedirectPending();
   await signInWithRedirect(auth, provider);
 };
 
@@ -143,15 +194,17 @@ export const googleSignIn = async (): Promise<{
     if (
       (code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment') &&
+      isSameOriginAuthDomain() &&
       !isEmbeddedInIframe()
     ) {
+      markRedirectPending();
       await signInWithRedirect(auth, provider);
       return null;
     }
 
-    if (code === 'auth/popup-blocked' && isEmbeddedInIframe()) {
-      throw new Error(
-        'El navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio o abre la aplicación en una pestaña nueva.'
+    if (code === 'auth/popup-blocked') {
+      throw new AuthPopupBlockedError(
+        'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio (o abre el enlace en Chrome/Safari) y vuelve a intentarlo.'
       );
     }
 
@@ -171,6 +224,7 @@ export const getFirebaseIdToken = async (): Promise<string | null> => {
 };
 
 export const logout = async () => {
+  consumeRedirectPending();
   await auth.signOut();
   cachedAccessToken = null;
 };

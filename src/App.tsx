@@ -50,6 +50,7 @@ export default function App() {
   const [catalog, setCatalog] = useState<DynamicCatalogData>(DEFAULT_CATALOG_DATA);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [hasToken, setHasToken] = useState(false);
+  const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [now, setNow] = useState<Date>(() => new Date());
   const [toastState, setToastState] = useState<{ visible: boolean; message: string }>({
     visible: false,
@@ -126,10 +127,14 @@ export default function App() {
       (user, token) => {
         setAuthUser(user);
         setHasToken(Boolean(token));
+        setAuthRedirectError(null);
       },
       () => {
         setAuthUser(null);
         setHasToken(false);
+      },
+      (message) => {
+        setAuthRedirectError(message);
       }
     );
     return () => unsubscribe();
@@ -181,6 +186,9 @@ export default function App() {
   const handleAuthChange = useCallback((user: User | null, tokenReady: boolean) => {
     setAuthUser(user);
     setHasToken(tokenReady);
+    if (user) {
+      setAuthRedirectError(null);
+    }
   }, []);
 
   const showToast = (message: string) => {
@@ -264,6 +272,7 @@ export default function App() {
           <AdminPage
             user={authUser}
             hasToken={hasToken}
+            initialAuthError={authRedirectError}
             onAuthChange={handleAuthChange}
             catalog={catalog}
             onCatalogUpdated={setCatalog}

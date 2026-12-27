@@ -66,8 +66,6 @@ export interface StoreInfo {
   bank: {
     bankName: string;
     beneficiary: string;
-    clabeDisplay: string;
-    clabeCopy: string;
     debitCard: string;
   };
 }
@@ -127,6 +125,7 @@ export interface OrderLogRecord {
   pedido: string;
   total: number;
   deliveryType: DeliveryType;
+  rutaUrl?: string;
   createdAt: string;
   syncedToSheet: boolean;
 }

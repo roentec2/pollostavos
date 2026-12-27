@@ -32,8 +32,6 @@ export const BRAND_INFO: StoreInfo = {
   bank: {
     bankName: 'BBVA México',
     beneficiary: 'NANCY RODRIGUEZ',
-    clabeDisplay: '012 580 00123456789 0',
-    clabeCopy: '012580001234567890',
     debitCard: '4152-3137-7636-4239',
   },
 };
@@ -435,7 +433,7 @@ export function buildSheetSeedData(catalog: DynamicCatalogData) {
   ];
 
   const pedidosRows: (string | number)[][] = [
-    ['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha'],
+    ['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa'],
   ];
 
   return {

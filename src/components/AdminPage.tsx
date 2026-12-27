@@ -30,11 +30,13 @@ import {
   syncOrdersToGoogleSheet,
 } from '../lib/googleSheetsService';
 import {
+  AuthPopupBlockedError,
   getAccessToken,
   getFirebaseIdToken,
   googleSignIn,
   googleSignInWithRedirect,
   isEmbeddedInIframe,
+  isSameOriginAuthDomain,
   logout,
 } from '../lib/firebaseAuth';
 import {
@@ -63,6 +65,7 @@ import { ResilientImage } from './ResilientImage';
 interface AdminPageProps {
   user: User | null;
   hasToken: boolean;
+  initialAuthError?: string | null;
   onAuthChange: (user: User | null, hasToken: boolean) => void;
   catalog: DynamicCatalogData;
   onCatalogUpdated: (next: DynamicCatalogData) => void;
@@ -101,7 +104,9 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Pedidos') || ss.getSheetByName('pedidos') || ss.insertSheet('Pedidos');
   if (sheet.getLastRow() === 0) {
-    sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha']);
+    sheet.appendRow(['Nombre', 'Direccion', 'Pedido', 'Total', 'Fecha', 'Ruta_Mapa']);
+  } else if (!String(sheet.getRange(1, 6).getValue() || '').trim()) {
+    sheet.getRange(1, 6).setValue('Ruta_Mapa');
   }
   var raw = e && e.postData && e.postData.contents ? e.postData.contents : '';
   var data = raw ? JSON.parse(raw) : (e && e.parameter ? e.parameter : {});
@@ -110,7 +115,8 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
     data.direccion || '',
     data.pedido || '',
     data.total || '',
-    data.fecha || ''
+    data.fecha || '',
+    data.rutaUrl || ''
   ]);
   return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
 }`;
@@ -118,6 +124,7 @@ const APPS_SCRIPT_ORDERS_SNIPPET = `function doPost(e) {
 export function AdminPage({
   user,
   hasToken,
+  initialAuthError,
   onAuthChange,
   catalog,
   onCatalogUpdated,
@@ -157,6 +164,7 @@ export function AdminPage({
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [popupBlocked, setPopupBlocked] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation>(null);
   const [copiedKey, setCopiedKey] = useState<'sheet' | 'email' | 'script' | null>(null);
   const onCatalogUpdatedRef = useRef(onCatalogUpdated);
@@ -318,9 +326,17 @@ export function AdminPage({
     }
   }, [userUid, verifyAdminSession]);
 
+  useEffect(() => {
+    if (initialAuthError && !user) {
+      setErrorMessage(initialAuthError);
+      setPopupBlocked(true);
+    }
+  }, [initialAuthError, user]);
+
   const handleGoogleSignIn = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
+    setPopupBlocked(false);
     setIsBusy(true);
     try {
       const res = await googleSignIn();
@@ -330,6 +346,9 @@ export function AdminPage({
         setStatusMessage('Redirigiendo a Google para iniciar sesión...');
       }
     } catch (err) {
+      if (err instanceof AuthPopupBlockedError) {
+        setPopupBlocked(true);
+      }
       setErrorMessage(
         err instanceof Error
           ? err.message
@@ -650,7 +669,7 @@ export function AdminPage({
         );
       } else if (result.tabCreated) {
         setStatusMessage(
-          `Se creó la pestaña "${result.tabTitle}" (Nombre, Direccion, Pedido, Total, Fecha) en tu Google Sheet.`
+          `Se creó la pestaña "${result.tabTitle}" (Nombre, Direccion, Pedido, Total, Fecha, Ruta_Mapa) en tu Google Sheet.`
         );
       } else if (result.syncedIds.length > 0) {
         setStatusMessage(
@@ -1070,7 +1089,25 @@ export function AdminPage({
                 </svg>
                 <span>Sign in with Google</span>
               </button>
-              {!isEmbeddedInIframe() && (
+              {popupBlocked && (
+                <div className="max-w-md mx-auto text-left rounded-xl bg-amber-50 border border-roast-amber/40 p-3.5 text-xs text-charcoal-black space-y-1.5">
+                  <p className="font-extrabold text-roast-amber">
+                    ¿Cómo permitir el inicio de sesión con Google?
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1 text-on-surface-variant leading-snug">
+                    <li>
+                      <strong>En PC (Chrome/Edge):</strong> haz clic en el ícono de ventana bloqueada en la barra de direcciones (arriba a la derecha) y elige <strong>Permitir siempre ventanas emergentes</strong>.
+                    </li>
+                    <li>
+                      <strong>En iPhone (Safari):</strong> ve a <em>Ajustes → Safari</em> y desactiva <strong>Bloquear ventanas</strong> (o pulsa <strong>Permitir</strong> cuando aparezca el aviso).
+                    </li>
+                    <li>
+                      <strong>Desde WhatsApp/Facebook:</strong> toca los 3 puntos y elige <strong>Abrir en Chrome / Safari</strong>.
+                    </li>
+                  </ul>
+                </div>
+              )}
+              {!isEmbeddedInIframe() && isSameOriginAuthDomain() && (
                 <div>
                   <button
                     type="button"
@@ -1078,7 +1115,7 @@ export function AdminPage({
                     onClick={handleGoogleRedirectSignIn}
                     className="text-xs font-bold text-roast-amber hover:text-flame-red underline underline-offset-2 cursor-pointer disabled:opacity-50"
                   >
-                    ¿Tu navegador bloqueó la ventana? Entrar sin ventana emergente
+                    Entrar sin ventana emergente
                   </button>
                 </div>
               )}
@@ -1330,7 +1367,8 @@ export function AdminPage({
                       </div>
                       <p className="text-xs text-on-surface-variant mt-0.5">
                         Columnas en Google Sheets: <strong>Nombre</strong>,{' '}
-                        <strong>Direccion</strong>, <strong>Pedido</strong>, Total y Fecha.
+                        <strong>Direccion</strong>, <strong>Pedido</strong>, Total, Fecha y{' '}
+                        <strong>Ruta_Mapa</strong>.
                       </p>
                     </div>
                   </div>
@@ -1390,6 +1428,7 @@ export function AdminPage({
                           <th className="py-2 px-3 font-extrabold">Dirección</th>
                           <th className="py-2 px-3 font-extrabold">Pedido</th>
                           <th className="py-2 px-3 font-extrabold text-right">Total</th>
+                          <th className="py-2 px-3 font-extrabold text-center">Ruta</th>
                           <th className="py-2 px-3 font-extrabold text-center">Hoja</th>
                         </tr>
                       </thead>
@@ -1407,6 +1446,21 @@ export function AdminPage({
                             </td>
                             <td className="py-2 px-3 font-bold text-flame-red text-right whitespace-nowrap tabular-nums">
                               ${Number(ord.total || 0).toFixed(2)}
+                            </td>
+                            <td className="py-2 px-3 text-center whitespace-nowrap">
+                              {ord.rutaUrl ? (
+                                <a
+                                  href={ord.rutaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-roast-amber hover:text-flame-red hover:underline"
+                                >
+                                  <span>Ver ruta</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              ) : (
+                                <span className="text-[11px] text-outline">—</span>
+                              )}
                             </td>
                             <td className="py-2 px-3 text-center whitespace-nowrap">
                               <span
