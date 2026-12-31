@@ -35,21 +35,28 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   const body = parseJsonBody(req.body);
 
-  const result = await recordCustomerOrder({
-    nombre: body.nombre,
-    direccion: body.direccion,
-    pedido: body.pedido,
-    total: body.total,
-    deliveryType: body.deliveryType,
-  });
-  if (!result.ok) {
-    res.status(400).json({ ok: false, error: result.error });
-    return;
-  }
+  try {
+    const result = await recordCustomerOrder({
+      nombre: body.nombre,
+      direccion: body.direccion,
+      pedido: body.pedido,
+      total: body.total,
+      deliveryType: body.deliveryType,
+    });
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error });
+      return;
+    }
 
-  res.status(201).json({
-    ok: true,
-    id: result.record.id,
-    syncedToSheet: result.syncedToSheet,
-  });
+    res.status(201).json({
+      ok: true,
+      id: result.record.id,
+      syncedToSheet: result.syncedToSheet,
+    });
+  } catch {
+    res.status(500).json({
+      ok: false,
+      error: 'No se pudo registrar el pedido en este momento.',
+    });
+  }
 }

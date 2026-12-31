@@ -338,7 +338,7 @@ export function AdminPage({
     try {
       const res = await googleSignIn();
       if (res) {
-        onAuthChange(res.user, true);
+        onAuthChange(res.user, Boolean(res.accessToken));
       } else {
         setStatusMessage('Redirigiendo a Google para iniciar sesión...');
       }
@@ -414,7 +414,7 @@ export function AdminPage({
     if (existing) return existing;
     const res = await googleSignIn();
     if (res) {
-      onAuthChange(res.user, true);
+      onAuthChange(res.user, Boolean(res.accessToken));
       return res.accessToken;
     }
     return null;
@@ -1151,6 +1151,37 @@ export function AdminPage({
                   className="px-4 py-2 rounded-lg bg-flame-red text-white text-xs font-extrabold cursor-pointer"
                 >
                   Confirmar como Administrador
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Signed in, but server rejected or failed verification */}
+          {user && !checkingAccess && !needsClaim && !adminVerified && (
+            <div className="rounded-xl bg-error-container/40 border border-flame-red/30 p-4 space-y-3">
+              <div className="space-y-1">
+                <h2 className="font-headline text-base font-extrabold text-charcoal-black">
+                  No se pudo verificar el acceso de administrador
+                </h2>
+                <p className="text-xs text-on-surface-variant leading-relaxed">
+                  Iniciaste sesión como <strong>{user.email || 'cuenta sin correo'}</strong>, pero el servidor aún no confirmó permisos para entrar al panel.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/40 text-xs font-bold text-charcoal-black cursor-pointer"
+                >
+                  Usar otra cuenta
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingAccess}
+                  onClick={() => void verifyAdminSession()}
+                  className="px-4 py-2 rounded-lg bg-flame-red text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  Reintentar verificación
                 </button>
               </div>
             </div>

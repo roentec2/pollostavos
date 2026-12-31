@@ -41,8 +41,8 @@ function parseTimeTokenToMinutes(raw: string): number | null {
 }
 
 function parseHoursRange(rawText: string): { openMin: number; closeMin: number } | null {
-  const normalized = rawText.replace(/\u2013|\u2014/g, '-');
-  const parts = normalized.split(/\s*(?:-|a|hasta)\s*/i);
+  const normalized = rawText.replace(/\u2013|\u2014/g, '-').trim();
+  const parts = normalized.split(/\s*(?:-|\bhasta\b|\ba\b(?!\.?\s*m\.?\b))\s*/i);
   if (parts.length < 2) return null;
 
   const openMin = parseTimeTokenToMinutes(parts[0]);

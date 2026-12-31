@@ -44,6 +44,53 @@ interface OrderViewProps {
   onNavigate: (tab: TabId) => void;
 }
 
+const ORDER_DRAFT_STORAGE_KEY = 'pollos_tavos_order_draft_v1';
+
+interface OrderDraft {
+  deliveryType: DeliveryType;
+  paymentMethod: PaymentMethod;
+  form: DeliveryFormState;
+  cashAmount?: string;
+}
+
+function loadOrderDraft(): OrderDraft | null {
+  try {
+    const raw = localStorage.getItem(ORDER_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OrderDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const form = parsed.form ?? ({} as Partial<DeliveryFormState>);
+    return {
+      deliveryType: parsed.deliveryType === 'delivery' ? 'delivery' : 'pickup',
+      paymentMethod: parsed.paymentMethod === 'transfer' ? 'transfer' : 'cash',
+      form: {
+        customerName: typeof form.customerName === 'string' ? form.customerName : '',
+        address: typeof form.address === 'string' ? form.address : '',
+        references: typeof form.references === 'string' ? form.references : '',
+        phone: typeof form.phone === 'string' ? form.phone : '',
+        notes: typeof form.notes === 'string' ? form.notes : '',
+      },
+      cashAmount: typeof parsed.cashAmount === 'string' ? parsed.cashAmount : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseCashInput(raw: string): number {
+  const cleaned = raw.replace(/[^0-9.,]/g, '').replace(/,/g, '');
+  if (!cleaned) return 0;
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function sanitizeWhatsappNumber(raw: string | undefined): string {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.length === 10) return `52${digits}`;
+  if (digits.length >= 11) return digits;
+  return '528112735442';
+}
+
 export function OrderView({
   storeInfo,
   openStatus,
@@ -53,22 +100,39 @@ export function OrderView({
   onClearCart,
   onNavigate,
 }: OrderViewProps) {
-  const [deliveryType, setDeliveryType] = useState<DeliveryType>('pickup');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
-  const [form, setForm] = useState<DeliveryFormState>({
-    customerName: '',
-    address: '',
-    references: '',
-    phone: '',
-    notes: '',
-  });
+  const initialDraft = useMemo(() => loadOrderDraft(), []);
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>(
+    initialDraft?.deliveryType ?? 'pickup'
+  );
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    initialDraft?.paymentMethod ?? 'cash'
+  );
+  const [form, setForm] = useState<DeliveryFormState>(
+    initialDraft?.form ?? {
+      customerName: '',
+      address: '',
+      references: '',
+      phone: '',
+      notes: '',
+    }
+  );
   const [copiedDebitCard, setCopiedDebitCard] = useState(false);
   const [copiedOrder, setCopiedOrder] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [orderSubmitted, setOrderSubmitted] = useState(false);
   const customerNameInputRef = useRef<HTMLInputElement | null>(null);
+  const addressInputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  const cashInputRef = useRef<HTMLInputElement | null>(null);
   const lastLoggedOrderRef = useRef<{ signature: string; at: number } | null>(
     null
   );
+
+  const safeDeliveryFee = useMemo(() => {
+    const n = Number(storeInfo.deliveryFee);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  }, [storeInfo.deliveryFee]);
 
   const subtotal = useMemo(
     () => items.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -79,7 +143,7 @@ export function OrderView({
     [items]
   );
   const deliveryCost =
-    deliveryType === 'delivery' && items.length > 0 ? storeInfo.deliveryFee : 0;
+    deliveryType === 'delivery' && items.length > 0 ? safeDeliveryFee : 0;
   const total = subtotal + deliveryCost;
 
   const suggestedLowChip = useMemo(() => {
@@ -93,18 +157,40 @@ export function OrderView({
     return suggestedLowChip + 500;
   }, [suggestedLowChip]);
 
-  const [cashAmount, setCashAmount] = useState<string>(() =>
-    String(Math.max(500, Math.ceil(total / 100) * 100))
-  );
+  const [cashAmount, setCashAmount] = useState<string>(() => {
+    if (initialDraft?.cashAmount && parseCashInput(initialDraft.cashAmount) >= total) {
+      return initialDraft.cashAmount;
+    }
+    return String(Math.max(500, Math.ceil(total / 100) * 100));
+  });
 
   useEffect(() => {
-    const parsed = Number(cashAmount);
+    try {
+      const payload: OrderDraft = {
+        deliveryType,
+        paymentMethod,
+        form,
+        cashAmount,
+      };
+      localStorage.setItem(ORDER_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [deliveryType, paymentMethod, form, cashAmount]);
+
+  useEffect(() => {
+    if (!cashAmount.trim()) return;
+    const parsed = parseCashInput(cashAmount);
     if (!Number.isFinite(parsed) || parsed < total) {
       setCashAmount(String(suggestedLowChip));
     }
   }, [total, suggestedLowChip]);
 
-  const parsedCash = Number(cashAmount) || 0;
+  useEffect(() => {
+    setOrderSubmitted(false);
+  }, [items, deliveryType, paymentMethod, form, cashAmount]);
+
+  const parsedCash = parseCashInput(cashAmount);
   const changeDue = Math.max(0, parsedCash - total);
   const cashInsufficient = paymentMethod === 'cash' && parsedCash < total;
 
@@ -173,7 +259,12 @@ export function OrderView({
     total,
   ]);
 
-  const whatsappUrl = `https://wa.me/${storeInfo.whatsappNumber}?text=${encodeURIComponent(
+  const whatsappNumber = useMemo(
+    () => sanitizeWhatsappNumber(storeInfo.whatsappNumber),
+    [storeInfo.whatsappNumber]
+  );
+
+  const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
     whatsappText
   )}`;
 
@@ -188,23 +279,33 @@ export function OrderView({
     }
   };
 
+  const focusField = (el: HTMLInputElement | null) => {
+    if (!el) return;
+    el.focus();
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const validateOrder = (): boolean => {
     if (!form.customerName.trim()) {
       setValidationError(
         'Por favor ingresa el nombre de la persona a quien estará el pedido.'
       );
-      customerNameInputRef.current?.focus();
-      customerNameInputRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
+      focusField(customerNameInputRef.current);
       return false;
     }
     if (deliveryType === 'delivery') {
-      if (!form.address.trim() || !form.phone.trim()) {
+      if (!form.address.trim()) {
         setValidationError(
-          'Por favor ingresa tu dirección completa y teléfono de contacto para entrega a domicilio.'
+          'Por favor ingresa tu dirección completa para la entrega a domicilio.'
         );
+        focusField(addressInputRef.current);
+        return false;
+      }
+      if (!form.phone.trim()) {
+        setValidationError(
+          'Por favor ingresa tu teléfono de contacto para la entrega a domicilio.'
+        );
+        focusField(phoneInputRef.current);
         return false;
       }
     }
@@ -212,6 +313,7 @@ export function OrderView({
       setValidationError(
         `El monto en efectivo debe ser de al menos $${total.toFixed(2)} MXN.`
       );
+      focusField(cashInputRef.current);
       return false;
     }
     setValidationError(null);
@@ -270,12 +372,18 @@ export function OrderView({
 
   const handleCopyOrderSummary = async () => {
     if (!validateOrder()) return;
+    setCopyError(null);
     try {
-      await navigator.clipboard?.writeText(whatsappText);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('clipboard_unavailable');
+      }
+      await navigator.clipboard.writeText(whatsappText);
       setCopiedOrder(true);
       setTimeout(() => setCopiedOrder(false), 2200);
     } catch {
-      // Ignore if clipboard unavailable
+      setCopyError(
+        'No se pudo copiar automáticamente. Usa el botón de WhatsApp o selecciona el texto.'
+      );
     }
   };
 
@@ -285,6 +393,7 @@ export function OrderView({
       return;
     }
     logOrderToBackend();
+    setOrderSubmitted(true);
   };
 
   if (items.length === 0) {
@@ -558,6 +667,7 @@ export function OrderView({
                       Dirección completa (Calle, Núm. exterior e interior) *
                     </span>
                     <input
+                      ref={addressInputRef}
                       type="text"
                       value={form.address}
                       onChange={(e) => {
@@ -565,7 +675,11 @@ export function OrderView({
                         if (validationError) setValidationError(null);
                       }}
                       placeholder="Ej. Hacienda La Palma 101A, Col. Rincón de la Hacienda, C.P. 67168"
-                      className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
+                      className={`w-full px-3 py-2 rounded-lg bg-warm-cream border text-sm text-charcoal-black outline-none focus:border-roast-amber ${
+                        validationError && !form.address.trim()
+                          ? 'border-flame-red ring-1 ring-flame-red/30'
+                          : 'border-outline-variant/40'
+                      }`}
                     />
                   </label>
                   <label className="flex flex-col gap-1">
@@ -587,14 +701,20 @@ export function OrderView({
                       Teléfono de contacto *
                     </span>
                     <input
+                      ref={phoneInputRef}
                       type="tel"
+                      inputMode="tel"
                       value={form.phone}
                       onChange={(e) => {
                         setForm((prev) => ({ ...prev, phone: e.target.value }));
                         if (validationError) setValidationError(null);
                       }}
                       placeholder="Ej. 81 1234 5678"
-                      className="w-full px-3 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 text-sm text-charcoal-black outline-none focus:border-roast-amber"
+                      className={`w-full px-3 py-2 rounded-lg bg-warm-cream border text-sm text-charcoal-black outline-none focus:border-roast-amber ${
+                        validationError && !form.phone.trim()
+                          ? 'border-flame-red ring-1 ring-flame-red/30'
+                          : 'border-outline-variant/40'
+                      }`}
                     />
                   </label>
                   <label className="flex flex-col gap-1">
@@ -789,16 +909,21 @@ export function OrderView({
                     $
                   </span>
                   <input
-                    type="number"
-                    min={0}
-                    step={5}
+                    ref={cashInputRef}
+                    type="text"
+                    inputMode="decimal"
                     value={cashAmount}
                     onChange={(e) => {
-                      setCashAmount(e.target.value);
+                      const sanitized = e.target.value.replace(/[^0-9.,]/g, '');
+                      setCashAmount(sanitized);
                       setValidationError(null);
                     }}
                     aria-label="Monto en efectivo con el que pagas"
-                    className="w-full pl-8 pr-14 py-2 rounded-lg bg-warm-cream border border-outline-variant/40 font-headline text-base text-charcoal-black font-bold outline-none focus:border-roast-amber tabular-nums"
+                    className={`w-full pl-8 pr-14 py-2 rounded-lg bg-warm-cream border font-headline text-base text-charcoal-black font-bold outline-none focus:border-roast-amber tabular-nums ${
+                      cashInsufficient && validationError
+                        ? 'border-flame-red ring-1 ring-flame-red/30'
+                        : 'border-outline-variant/40'
+                    }`}
                   />
                   <span className="absolute right-3 text-xs text-on-surface-variant font-semibold">
                     MXN
@@ -1013,6 +1138,36 @@ export function OrderView({
                   </span>
                 </div>
               </button>
+            )}
+
+            {orderSubmitted && openStatus.isOpen && (
+              <div
+                role="status"
+                className="w-full rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3 text-xs text-emerald-950 flex flex-col gap-2"
+              >
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0 mt-0.5" />
+                  <p className="font-semibold leading-snug">
+                    ¡Listo! Tu pedido se preparó para WhatsApp. Si no se abrió automáticamente (por ejemplo dentro de Facebook o Instagram), tócalo aquí:
+                  </p>
+                </div>
+                <a
+                  href={whatsappUrl}
+                  onClick={() => logOrderToBackend()}
+                  className="w-full py-2.5 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold text-center transition-colors"
+                >
+                  Abrir WhatsApp en esta misma pestaña
+                </a>
+              </div>
+            )}
+
+            {copyError && (
+              <div
+                role="alert"
+                className="w-full rounded-lg bg-error-container/70 border border-error/25 px-3 py-2 text-[11px] font-semibold text-on-error-container"
+              >
+                {copyError}
+              </div>
             )}
 
             <button

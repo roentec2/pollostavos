@@ -605,12 +605,14 @@ export function parseSheetTablesToCatalog(
           category: 'complementos',
         });
       } else {
-        // Extra row (extract optional leading emoji if present)
-        const emojiMatch = rawName.match(/^(\p{Emoji_Presentation}|\p{Extended_Pictographic})\s+(.*)$/u);
+        // Extra row (extract optional leading emoji including variation selectors)
+        const emojiMatch = rawName.match(
+          /^((?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*))\s+(.*)$/u
+        );
         extras.push({
           id,
           emoji: emojiMatch ? emojiMatch[1] : '🌶️',
-          name: emojiMatch ? emojiMatch[2] : rawName,
+          name: emojiMatch ? emojiMatch[2].trim() : rawName,
           subtitle,
           price,
         });
@@ -645,7 +647,8 @@ export function parseSheetTablesToCatalog(
         const digits = val.replace(/\D/g, '');
         if (digits.length >= 10) {
           base.storeInfo.phoneHref = `tel:${digits}`;
-          base.storeInfo.whatsappNumber = digits.startsWith('52') ? digits : `52${digits}`;
+          base.storeInfo.whatsappNumber =
+            digits.length === 10 ? `52${digits}` : digits;
         }
       } else if (key.includes('aviso')) base.storeInfo.promoNotice = val;
     }

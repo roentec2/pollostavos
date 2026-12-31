@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ShoppingBag } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { AdminPage } from './components/AdminPage';
 import { BottomNav } from './components/BottomNav';
@@ -28,7 +29,24 @@ function loadInitialCart(): CartItem[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        return parsed
+          .filter(
+            (item): item is CartItem =>
+              Boolean(item) &&
+              typeof item.id === 'string' &&
+              item.id.trim().length > 0 &&
+              typeof item.name === 'string' &&
+              item.name.trim().length > 0 &&
+              Number.isFinite(Number(item.price)) &&
+              Number(item.price) >= 0 &&
+              Number.isFinite(Number(item.qty)) &&
+              Number(item.qty) >= 1
+          )
+          .map((item) => ({
+            ...item,
+            price: Number(item.price),
+            qty: Math.max(1, Math.min(99, Math.floor(Number(item.qty)))),
+          }));
       }
     }
   } catch {
@@ -152,6 +170,14 @@ export default function App() {
     () => cartItems.reduce((sum, item) => sum + item.qty, 0),
     [cartItems]
   );
+
+  const cartSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.price * item.qty, 0),
+    [cartItems]
+  );
+
+  const showFloatingCartBar =
+    !isAdminRoute && activeTab !== 'mi-pedido' && totalItems > 0;
 
   const openStatus = useMemo(
     () => getStoreOpenStatus(catalog.storeInfo, now),
@@ -312,7 +338,11 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-outline-variant/25 bg-warm-creamy-surface/80 pt-4 pb-[72px] md:py-4">
+      <footer
+        className={`border-t border-outline-variant/25 bg-warm-creamy-surface/80 pt-4 ${
+          showFloatingCartBar ? 'pb-[132px] md:pb-24' : 'pb-[72px] md:py-4'
+        }`}
+      >
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-on-surface-variant">
           <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 flex-wrap">
             <span className="font-headline font-extrabold text-flame-red text-sm">
@@ -333,9 +363,34 @@ export default function App() {
         </div>
       </footer>
 
+      {showFloatingCartBar && (
+        <div className="fixed bottom-[64px] md:bottom-6 left-3.5 right-3.5 md:left-auto md:right-6 md:w-auto z-40">
+          <button
+            type="button"
+            onClick={() => handleSelectTab('mi-pedido')}
+            className="w-full md:w-auto min-h-[50px] px-4 py-2.5 rounded-2xl bg-flame-red hover:bg-primary text-white shadow-[0_6px_20px_rgba(193,18,31,0.35)] flex items-center justify-between gap-4 active:scale-[0.98] transition-all cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
+                <ShoppingBag className="w-4 h-4" />
+              </span>
+              <span className="text-sm font-extrabold whitespace-nowrap tabular-nums">
+                {totalItems} {totalItems === 1 ? 'producto' : 'productos'} · $
+                {cartSubtotal.toFixed(2)}
+              </span>
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold whitespace-nowrap shrink-0">
+              <span>Ir a mi pedido</span>
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          </button>
+        </div>
+      )}
+
       <Toast
         visible={toastState.visible}
         message={toastState.message}
+        raised={showFloatingCartBar}
         onViewCart={() => {
           setToastState((prev) => ({ ...prev, visible: false }));
           handleSelectTab('mi-pedido');

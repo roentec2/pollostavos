@@ -104,10 +104,13 @@ export const formatFirebaseAuthError = (error: unknown): string => {
   if (code === 'auth/web-storage-unsupported') {
     return 'Tu navegador tiene bloqueadas las cookies o almacenamiento necesario para iniciar sesión con Google.';
   }
+  if (code === 'auth/internal-error' || code === 'auth/operation-not-allowed') {
+    return 'Google rechazó la solicitud de acceso en este navegador o dominio. Verifica que el dominio esté autorizado en Firebase y vuelve a intentarlo.';
+  }
 
   return error instanceof Error
-    ? error.message
-    : 'No se pudo iniciar sesión con Google.';
+    ? `${error.message}${code ? ` (${code})` : ''}`
+    : `No se pudo iniciar sesión con Google.${code ? ` (${code})` : ''}`;
 };
 
 export class AuthPopupBlockedError extends Error {
@@ -172,17 +175,16 @@ export const googleSignInWithRedirect = async (): Promise<void> => {
 
 export const googleSignIn = async (): Promise<{
   user: User;
-  accessToken: string;
+  accessToken: string | null;
   idToken: string;
 } | null> => {
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('No se pudo obtener el token de acceso de Google.');
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
     }
-    cachedAccessToken = credential.accessToken;
     const idToken = await result.user.getIdToken();
     return { user: result.user, accessToken: cachedAccessToken, idToken };
   } catch (error) {
