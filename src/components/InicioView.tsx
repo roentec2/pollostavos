@@ -15,6 +15,7 @@ import {
   MapPin,
   PhoneCall,
   Plus,
+  Sparkles,
   Star,
   UtensilsCrossed,
   Zap,
@@ -75,6 +76,64 @@ export function InicioView({
 
   return (
     <div className="flex flex-col w-full space-y-4 sm:space-y-5">
+      {/* Banner festivo de Año Nuevo 2027 (marquesina suave con pausa al pasar el cursor) */}
+      <div
+        role="region"
+        aria-label="¡Feliz Año 2027! Pollos Tavos te desea un año lleno de salud, alegría y buen sazón"
+        className="group relative overflow-hidden rounded-2xl bg-gradient-to-r from-charcoal-black via-[#2d1810] to-charcoal-black border border-tertiary-fixed-dim/40 shadow-[0_4px_14px_rgba(23,17,16,0.14)] py-2.5 sm:py-3"
+      >
+        {/* Sutil degradado lateral para que el texto entre y salga suavemente */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-charcoal-black to-transparent z-10"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-charcoal-black to-transparent z-10"
+        />
+
+        {prefersReducedMotion ? (
+          <div className="flex items-center justify-center gap-2 px-4 text-center text-warm-creamy-surface">
+            <Sparkles className="w-4 h-4 text-tertiary-fixed-dim flex-shrink-0" />
+            <span className="font-headline text-sm sm:text-base font-extrabold text-tertiary-fixed-dim">
+              ¡Feliz Año 2027!
+            </span>
+            <span className="hidden sm:inline text-warm-creamy-surface/85 text-xs sm:text-sm font-semibold">
+              · Gracias por tu preferencia · ¡Pollos Tavos te desea lo mejor!
+            </span>
+          </div>
+        ) : (
+          <div className="flex w-max animate-tavos-marquee">
+            {[0, 1].map((dupIdx) => (
+              <div
+                key={dupIdx}
+                aria-hidden={dupIdx === 1}
+                className="flex items-center shrink-0 gap-8 pr-8 text-warm-creamy-surface"
+              >
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <Sparkles className="w-4 h-4 text-tertiary-fixed-dim flex-shrink-0" />
+                  <span className="font-headline text-sm sm:text-[15px] font-extrabold tracking-wide text-tertiary-fixed-dim">
+                    ¡Feliz Año 2027!
+                  </span>
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-warm-creamy-surface/90 whitespace-nowrap">
+                  Gracias por tu preferencia — ¡Que sea un año lleno de salud, alegría y buen sazón!
+                </span>
+                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                  <Sparkles className="w-4 h-4 text-roast-amber flex-shrink-0" />
+                  <span className="font-headline text-sm sm:text-[15px] font-extrabold tracking-wide text-tertiary-fixed-dim">
+                    ¡Feliz Año 2027!
+                  </span>
+                </span>
+                <span className="text-xs sm:text-sm font-semibold text-warm-creamy-surface/90 whitespace-nowrap">
+                  {storeInfo.name} te desea lo mejor junto a tu familia
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Top Hero Area: Foto de parrilla primero en móvil, bienvenida al lado en desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4 lg:gap-5 items-stretch">
         {/* Hero Visual de la Gran Parrilla */}

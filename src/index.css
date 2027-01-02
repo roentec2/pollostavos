@@ -98,3 +98,27 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+@keyframes tavos-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-tavos-marquee {
+  animation: tavos-marquee 26s linear infinite;
+  will-change: transform;
+}
+
+.group:hover .animate-tavos-marquee {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-tavos-marquee {
+    animation: none !important;
+    transform: none !important;
+  }
+}
