@@ -109,17 +109,6 @@ export const PROMO_ITEMS: ProductItem[] = [
     badge: 'Combo Pollo',
     category: 'promociones',
   },
-  {
-    id: 'promo-frijoles-charros',
-    name: 'Frijoles Charros (1/2 L)',
-    shortDesc:
-      'Frijoles charros norteños recién preparados con tocino, salchicha y sazón de la casa (Sábados y Domingos).',
-    price: 65,
-    image:
-      'https://lh3.googleusercontent.com/aida-public/AB6AXuAgndRQrBxPrftB-i_7Dy04YNzznY0SzjJHmVSys20SkdzdfxqkFq_xbonRtceBg4FC0DTzQan_17uVxd16pr0cfamm0qLhZjjDzfJZYkWvAs7uOEfity7_LK8tmlf3Jj-ucKksUVwQT9i4nyHCmA910190Bo8DqezvD73c0z8yfzpChsQdTATWuB1uVcRIjKYZeD41cP6-PpqYcXv2gRCYBQ2GCe0BTH_gI44l-00',
-    badge: 'Fin de Semana',
-    category: 'promociones',
-  },
 ];
 
 export const POLLO_VARIANTS: MenuVariant[] = [
